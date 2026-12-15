@@ -153,11 +153,20 @@ impl PlatformService for WindowsPlatform {
 /// and `LocalLow` all live under it). A file in here belongs to the application that put it
 /// there, however much it looks like a stray copy.
 pub(crate) fn app_data_roots(home: &std::path::Path) -> Vec<PathBuf> {
-    // `%APPDATA%` and `%LOCALAPPDATA%` can be redirected away from the profile; `AppData`
-    // itself still holds `LocalLow`.
+    // `%APPDATA%` and `%LOCALAPPDATA%` can be redirected away from the profile, and then hold
+    // application data `AppData` does not. Where they sit inside the profile's own `AppData`
+    // they add nothing, and must not be added: `%LOCALAPPDATA%` holds `Temp`, which is where
+    // the system puts everyone's temporary folders, not only applications' data.
+    let profile = dirs::home_dir().map(|h| h.join("AppData"));
     let mut roots = vec![home.join("AppData")];
-    roots.extend(dirs::data_dir());
-    roots.extend(dirs::data_local_dir());
-    roots.dedup();
+    for redirected in [dirs::data_dir(), dirs::data_local_dir()]
+        .into_iter()
+        .flatten()
+    {
+        let inside_profile = profile.as_ref().is_some_and(|p| redirected.starts_with(p));
+        if !inside_profile && !roots.contains(&redirected) {
+            roots.push(redirected);
+        }
+    }
     roots
 }
