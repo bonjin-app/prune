@@ -55,7 +55,7 @@ safety as the primary feature.
   `node_modules`, Rust `target/`, `build/`, `dist/`, Unity `Library`, Python caches and virtualenvs. Point it
   at the folders where your code actually lives.
 - **AI tools accounted for.** Models downloaded by Hugging Face, LM Studio, PyTorch and Whisper,
-  Codex scratch folders, and the rest of `~/.cache` — often the largest thing on a developer's
+  LM Studio's prompt cache, Codex scratch folders, and the rest of `~/.cache` — often the largest thing on a developer's
   disk, and in none of the places a cleaner looks. What cannot come back — Ollama's models,
   Codex and Claude Code conversations, agent worktrees that may hold uncommitted changes — is
   shown with its size and never offered for removal.

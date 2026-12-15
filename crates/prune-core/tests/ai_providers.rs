@@ -105,6 +105,11 @@ fn populated_home(platform: &SandboxPlatform) -> PathBuf {
         &home.join(".lmstudio/models/publisher/model-q4/model.gguf"),
         70,
     );
+    // LM Studio's prompt cache: one folder per engine.
+    write(
+        &home.join(".lmstudio/.internal/prompt-cache/omlx/v1/a/0f.safetensors"),
+        90,
+    );
     write(&home.join(".cache/torch/hub/checkpoints/resnet.pth"), 30);
     write(&home.join(".cache/whisper/base.pt"), 20);
     // Anything else in ~/.cache is somebody's; a runtime and the folders other providers
@@ -156,6 +161,10 @@ fn finds_each_tool_where_it_keeps_its_data() {
         ],
     );
     expect("ai_lm_studio", &[".lmstudio/models/publisher/model-q4"]);
+    expect(
+        "ai_lm_studio_prompt_cache",
+        &[".lmstudio/.internal/prompt-cache/omlx"],
+    );
     expect("ai_pytorch_hub", &[".cache/torch"]);
     expect("ai_whisper", &[".cache/whisper"]);
     expect("ai_dot_cache", &[".cache/some-tool"]);
@@ -198,6 +207,7 @@ fn models_wait_for_a_person_and_history_is_never_removable() {
         let expected = match t.provider_id.as_str() {
             "ai_hugging_face" | "ai_lm_studio" | "ai_pytorch_hub" | "ai_whisper"
             | "ai_codex_scratch" => RiskLevel::Medium,
+            "ai_lm_studio_prompt_cache" => RiskLevel::Low,
             "ai_dot_cache" => RiskLevel::High,
             "ai_ollama"
             | "ai_codex_history"
@@ -405,4 +415,81 @@ fn ollamas_files_cannot_be_removed_from_the_storage_view_either() {
 
     // Uninstalling Ollama, the whole folder, is still the user's call.
     assert!(engine.policy().validate(&home.join(".ollama")).is_ok());
+}
+
+/// Holds a file open the way a running program would, until dropped. On macOS that has to be
+/// another process: what Prune itself has open is its own measuring and is left out. Windows
+/// is asked about this process like any other.
+#[cfg(target_os = "macos")]
+struct Holder {
+    #[cfg(unix)]
+    child: std::process::Child,
+    #[cfg(not(unix))]
+    _file: std::fs::File,
+}
+
+#[cfg(target_os = "macos")]
+impl Holder {
+    fn open(path: &Path) -> Self {
+        #[cfg(unix)]
+        {
+            use std::io::BufRead;
+            let mut child = std::process::Command::new("/bin/sh")
+                .args(["-c", "exec 3<\"$1\"; echo ready; exec sleep 120", "sh"])
+                .arg(path)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(child.stdout.take().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            assert_eq!(line.trim(), "ready", "the holder opened the file");
+            Holder { child }
+        }
+        #[cfg(not(unix))]
+        Holder {
+            _file: std::fs::File::open(path).unwrap(),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Holder {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// While LM Studio has a file of its prompt cache open, the cache is shown but kept. macOS
+/// reports every open file; Windows refuses to move an open folder by itself.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_prompt_cache_is_kept_while_a_file_in_it_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let platform = SandboxPlatform::new(dir.path());
+    platform.prepare().unwrap();
+    let home = platform.home();
+    let cache = home.join(".lmstudio/.internal/prompt-cache/omlx");
+    let inside = cache.join("v1/3/7c.safetensors");
+    write(&inside, 64);
+
+    let engine = engine(platform);
+    let idle = scan(&engine);
+    let target = |session: &ScanSession| {
+        targets(session)
+            .into_iter()
+            .find(|t| t.provider_id == "ai_lm_studio_prompt_cache")
+            .cloned()
+            .expect("the prompt cache is shown")
+    };
+    assert_eq!(target(&idle).risk, RiskLevel::Low);
+
+    let _open = Holder::open(&inside);
+    let busy = scan(&engine);
+    assert_eq!(target(&busy).risk, RiskLevel::Protected);
 }

@@ -116,6 +116,22 @@ pub const LM_STUDIO_MODELS: SimpleProvider = SimpleProvider::new(
     },
 );
 
+pub const LM_STUDIO_PROMPT_CACHE: SimpleProvider = SimpleProvider::new(
+    "ai_lm_studio_prompt_cache",
+    "LM Studio prompt cache",
+    AI,
+    "Model state LM Studio saves so a long conversation or document is not read again from the \
+     start. It is rebuilt as you chat; the first reply after removing it is slower. Left out \
+     while LM Studio has files in it open.",
+    RiskLevel::Low,
+    |k| {
+        vec![Root::children(
+            k.home.join(".lmstudio/.internal/prompt-cache"),
+        )]
+    },
+)
+.protect_in_use();
+
 pub const PYTORCH_HUB: SimpleProvider = SimpleProvider::new(
     "ai_pytorch_hub",
     "PyTorch hub",
@@ -212,8 +228,10 @@ pub const DOT_CACHE: SimpleProvider = SimpleProvider::new(
 )
 .exclude(NOT_GENERIC_IN_DOT_CACHE);
 
-/// In display order: what can be downloaded again first, then what can only be looked at.
+/// In display order: what is rebuilt on its own first, then what can be downloaded again, then
+/// what can only be looked at.
 pub const ALL: &[&SimpleProvider] = &[
+    &LM_STUDIO_PROMPT_CACHE,
     &HUGGING_FACE_MODELS,
     &LM_STUDIO_MODELS,
     &PYTORCH_HUB,
