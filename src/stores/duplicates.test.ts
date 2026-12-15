@@ -117,4 +117,27 @@ describe("duplicates store", () => {
       .onProgress({ scanId: "other", stage: "listing", files: 5, bytesRead: 0 });
     expect(useDuplicates.getState().progress).toBeNull();
   });
+
+  it("a new search frees the Keep buttons even if an older keep never answers", async () => {
+    useDuplicates.setState({ scanId: "dup1", report: report() });
+    mocked.diskKeepDuplicate.mockReturnValueOnce(new Promise(() => {}));
+    void useDuplicates.getState().keep("b");
+    expect(useDuplicates.getState().keeping).toBe("b");
+    mocked.diskFindDuplicates.mockResolvedValueOnce("dup2");
+    await useDuplicates.getState().find("/home/u");
+    expect(useDuplicates.getState().keeping).toBeNull();
+  });
+
+  it("an obsolete keep that fails leaves the new search alone", async () => {
+    useDuplicates.setState({ scanId: "dup1", report: report() });
+    let fail!: (e: unknown) => void;
+    mocked.diskKeepDuplicate.mockReturnValueOnce(new Promise((_, rej) => (fail = rej)));
+    const keeping = useDuplicates.getState().keep("b");
+    mocked.diskFindDuplicates.mockResolvedValueOnce("dup2");
+    await useDuplicates.getState().find("/home/u");
+    fail(new Error("gone"));
+    await keeping;
+    expect(useDuplicates.getState().error).toBeNull();
+    expect(useDuplicates.getState().keeping).toBeNull();
+  });
 });

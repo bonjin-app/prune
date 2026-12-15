@@ -239,6 +239,12 @@ pub fn find(
     let started_at = Utc::now();
     let min_bytes = min_bytes.max(1);
     let mut issues = Issues::default();
+    // Every path compared below must be spelled the same way. Callers canonicalize the root,
+    // which on Windows adds the `\\?\` prefix and on macOS resolves `/var` to `/private/var`;
+    // a home folder or application-data root left as given would then never contain anything,
+    // and files an application owns would be offered as ordinary copies.
+    let root = &spelled(root);
+    let home = &spelled(home);
 
     let (by_len, files_examined, mut cancelled) =
         list(scan_id, root, min_bytes, cancel, on_progress, &mut issues);
@@ -260,7 +266,10 @@ pub fn find(
         });
     }
 
-    let app_roots = crate::platform::app_data_roots(home);
+    let app_roots: Vec<PathBuf> = crate::platform::app_data_roots(home)
+        .iter()
+        .map(|r| spelled(r))
+        .collect();
     let mut built: Vec<DuplicateGroup> = if cancelled {
         Vec::new()
     } else {
@@ -296,6 +305,11 @@ pub fn find(
         truncated,
         issues: issues.0,
     }
+}
+
+/// `path` canonicalized when it exists, as given otherwise.
+fn spelled(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Pass 1: every regular file of at least `min_bytes`, by exact length, one entry per
@@ -892,6 +906,40 @@ mod tests {
         for copy in group.copies.iter().filter(|c| !c.removable()) {
             assert!(copy.stays_because.is_some(), "{}", copy.path);
         }
+    }
+
+    /// The root arrives canonicalized; the home folder may not. Application data must still be
+    /// recognised as such however each is spelled.
+    #[cfg(unix)]
+    #[test]
+    fn application_data_is_recognised_whatever_spelling_the_home_folder_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().canonicalize().unwrap().join("real-home");
+        let bytes = content(13);
+        write(&real.join("Downloads/a.bin"), &bytes);
+        write(&real.join("Library/App/a.bin"), &bytes);
+        write(&real.join(".tool/a.bin"), &bytes);
+        let link = dir.path().join("home-link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        // Root canonical, home through the link.
+        let report = find(
+            "t",
+            &real,
+            &link,
+            &policy_for(&real),
+            1024,
+            &AtomicBool::new(false),
+            &|_| {},
+        );
+        let offered: Vec<&str> = report
+            .groups
+            .iter()
+            .flat_map(|g| g.copies.iter())
+            .filter(|c| c.removable())
+            .map(|c| c.path.as_str())
+            .collect();
+        assert_eq!(offered, [real.join("Downloads/a.bin").to_str().unwrap()]);
     }
 
     #[test]

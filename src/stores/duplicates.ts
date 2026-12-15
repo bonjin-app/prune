@@ -37,6 +37,8 @@ export function offeredIds(report: DuplicateReport | null): string[] {
 
 export const useDuplicates = create<DuplicatesState>((set, get) => {
   let request = 0;
+  // Which "Keep this" is in flight; a later search or keep makes an earlier reply obsolete.
+  let keepRequest = 0;
   // A completion can arrive before `find` has stored the id it belongs to.
   const early = new Map<string, DuplicatesFinished>();
 
@@ -70,7 +72,9 @@ export const useDuplicates = create<DuplicatesState>((set, get) => {
     find: async (root) => {
       if (get().searching) return;
       const mine = ++request;
+      ++keepRequest;
       set({
+        keeping: null,
         searching: true,
         cancelling: false,
         progress: null,
@@ -120,10 +124,12 @@ export const useDuplicates = create<DuplicatesState>((set, get) => {
     keep: async (targetId) => {
       const { scanId, keeping } = get();
       if (!scanId || keeping) return;
+      const mine = ++keepRequest;
       set({ keeping: targetId, error: null });
+      const current = () => mine === keepRequest && get().scanId === scanId;
       try {
         const report = await backend.diskKeepDuplicate(scanId, targetId);
-        if (get().scanId !== scanId) return;
+        if (!current()) return;
         const offered = new Set(offeredIds(report));
         set((s) => ({
           report,
@@ -131,7 +137,7 @@ export const useDuplicates = create<DuplicatesState>((set, get) => {
           selected: new Set([...s.selected].filter((id) => offered.has(id))),
         }));
       } catch (e) {
-        if (get().scanId === scanId) set({ keeping: null, error: errorMessage(e) });
+        if (current()) set({ keeping: null, error: errorMessage(e) });
       }
     },
 
