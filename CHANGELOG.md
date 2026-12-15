@@ -15,10 +15,10 @@ All notable changes to Prune are documented here. The format follows
   - **Checked again before anything goes.** Each copy is removed only while the copy that stays
     is still there and unchanged. If it was moved, edited or deleted after the search, the
     removal is refused.
-  - **Some copies are never offered.** Copies inside an app or package, a Git repository,
-    installed dependencies, a build output, a Unity or Gradle cache, a Python environment or an
-    application's own data are listed but never offered. Taking one file out of those breaks
-    what it belongs to.
+  - **Some copies are never offered.** Copies inside an app or package, files a Git repository
+    tracks, installed dependencies, a build output, a Unity or Gradle cache, a Python
+    environment or an application's own data are listed but never offered. Taking one file out
+    of those breaks what it belongs to. Git is asked again before each removal.
   - **What you get back is measured.** On APFS, a copy that shares its storage with another
     (Finder's Duplicate, `cp -c`) frees nothing and shows 0 B.
   - **Cost.** Files of 1 MB or more are compared, in three passes: length, then the first and

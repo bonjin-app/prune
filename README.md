@@ -79,7 +79,7 @@ safety as the primary feature.
 | Monitor         | ✅     | Live CPU per core, memory, swap, disks, top processes                                                             |
 | Command palette | ✅     | `⌘K` / `Ctrl+K` to jump anywhere or start a scan                                                                  |
 | Disk analyzer   | ✅     | Live capacity, clickable folder map, ranked/searchable folders, largest files, partial-scan details               |
-| Duplicates      | ✅     | Identical files by content, one copy always kept; copies inside apps, repositories and caches stay                |
+| Duplicates      | ✅     | Identical files by content, one copy always kept; copies inside apps, caches and files Git tracks stay            |
 | Uninstaller     | ✅     | Apps with their caches, preferences and containers, matched by bundle identifier                                  |
 | Startup manager | ✅     | Login items and launch agents, enable / disable without deleting anything                                         |
 | Docker          | ✅     | What Docker is holding, and two conservative prune commands. Volumes are never touched                            |

@@ -269,6 +269,8 @@ of these can still be the copy that stays:
 - under the platform's application data roots (`~/Library`, `AppData`) or a hidden folder of
   the home directory;
 - inside a `.git` directory or a macOS package (`.app`, `.framework`, `.xcarchive`, …);
+- tracked by the Git repository it sits in, or in a repository Git could not be asked about
+  (`git ls-files`, as for build folders; an untracked file in a repository can be offered);
 - in installed dependencies (`node_modules`, `site-packages`, `Pods`, …) or a Python
   environment (a folder with `pyvenv.cfg`);
 - in build outputs (`build`, `target`, `intermediates`, …), Gradle caches, or Unity's
@@ -293,11 +295,18 @@ removal, and refuses with a reason when:
 - the copy that stays is gone, is no longer a file, or has a different length or modification
   time;
 - this copy changed;
-- both paths are one file.
+- both paths are one file;
+- Git now tracks this copy (a duplicate is always asked, though it has no provider).
 
 So two previews made either side of a **Keep this** cannot together remove both copies: whichever
-runs second finds its copy that stays already gone. Content is not re-read at removal; an edit
-that keeps the length and restores the timestamp is beyond this check.
+runs second finds its copy that stays already gone. The desktop app runs one plan at a time,
+so the two cannot overlap either, and it refuses a plan whose copies to keep changed after the
+preview. Content is not re-read at removal; an edit that keeps the length and restores the
+timestamp is beyond this check.
+
+A name whose file has another hard link frees nothing and counts 0 B. A file that could not be
+read while comparing is reported as an issue rather than silently dropped, and a name that is
+not valid Unicode is skipped, because copies are named by their path as text.
 
 **Cost.** The search held 65 MB and took 383 s on this machine's home folder. It walked 11.7
 million files with a 100 MB minimum and read 293 GB to compare. Nothing is cached.

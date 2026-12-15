@@ -461,6 +461,7 @@ fn duplicate_copies_are_removed_only_while_the_copy_that_stays_is_intact() {
         "d1",
         &home.join("Documents"),
         &home,
+        None,
         engine.policy(),
         1024,
         &AtomicBool::new(false),
@@ -512,4 +513,75 @@ fn duplicate_copies_are_removed_only_while_the_copy_that_stays_is_intact() {
     let again = engine.plan(&session, &all, DeleteMode::Permanent);
     assert!(again.targets.is_empty());
     assert!(again.blocked.iter().any(|b| b.reason.contains("gone")));
+}
+
+/// A copy Git started tracking after the search is refused at preview and again at removal: a
+/// duplicate has no provider of its own, but the engine asks Git about it all the same.
+#[test]
+fn a_duplicate_git_tracks_since_the_search_is_kept() {
+    use prune_core::analyzer::duplicates;
+    use prune_core::models::{ScanSession, ScanStatus};
+
+    let dir = build_sandbox();
+    let engine = engine_for(&dir);
+    let home = engine.known_paths().home.clone();
+    let git = engine
+        .platform()
+        .git()
+        .expect("this test needs git installed");
+    let bytes: Vec<u8> = (0..4096u32).map(|i| (i % 241) as u8).collect();
+    let repo = home.join("Documents/site");
+    for path in [home.join("Documents/old/logo.psd"), repo.join("logo.psd")] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+    }
+    let git_in_repo = |args: &[&str]| {
+        let status = std::process::Command::new(&git)
+            .args(args)
+            .current_dir(&repo)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    };
+    git_in_repo(&["init", "-q"]);
+
+    let report = duplicates::find(
+        "d2",
+        &home.join("Documents"),
+        &home,
+        Some(&git),
+        engine.policy(),
+        1024,
+        &AtomicBool::new(false),
+        &|_| {},
+    );
+    let offered = report.groups[0]
+        .copies
+        .iter()
+        .find(|c| c.path.contains("site"))
+        .unwrap();
+    assert!(offered.stays_because.is_none(), "untracked, so on offer");
+    let mut session = ScanSession {
+        id: "d2".into(),
+        status: ScanStatus::Completed,
+        started_at: report.started_at,
+        finished_at: None,
+        results: vec![report.scan_result()],
+        total_bytes: 0,
+        total_files: 0,
+        protected_bytes: 0,
+    };
+    session.recompute_totals();
+    let id = vec![offered.target_id.clone()];
+    let plan = engine.plan(&session, &id, DeleteMode::Permanent);
+    assert_eq!(plan.targets.len(), 1);
+
+    git_in_repo(&["add", "logo.psd"]);
+    let result = engine.execute(&plan, None, &|_| {}).unwrap();
+    assert_eq!(result.removed_targets, 0);
+    assert!(repo.join("logo.psd").exists());
+    let again = engine.plan(&session, &id, DeleteMode::Permanent);
+    assert!(again.blocked.iter().any(|b| b.reason.contains("Git")));
 }

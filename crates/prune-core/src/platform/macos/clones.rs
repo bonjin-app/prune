@@ -124,6 +124,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_unknown() {
-        assert_eq!(private_bytes(Path::new("/nonexistent/prune-test")), None);
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(private_bytes(&dir.path().join("never-created")), None);
     }
 }

@@ -140,4 +140,41 @@ describe("duplicates store", () => {
     expect(useDuplicates.getState().error).toBeNull();
     expect(useDuplicates.getState().keeping).toBeNull();
   });
+
+  it("a Cancel pressed before the search has an id is sent once it does", async () => {
+    let resolve!: (id: string) => void;
+    mocked.diskFindDuplicates.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    mocked.diskCancelDuplicates.mockResolvedValue(undefined);
+    const finding = useDuplicates.getState().find("/home/u");
+    await useDuplicates.getState().cancel();
+    expect(mocked.diskCancelDuplicates).not.toHaveBeenCalled();
+    expect(useDuplicates.getState().cancelling).toBe(true);
+    resolve("dup9");
+    await finding;
+    expect(mocked.diskCancelDuplicates).toHaveBeenCalledWith("dup9");
+  });
+
+  it("a refresh started before Keep this cannot undo it", async () => {
+    useDuplicates.setState({ scanId: "dup1", report: report() });
+    let answer!: (r: DuplicateReport) => void;
+    mocked.diskGetDuplicates.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const refreshing = useDuplicates.getState().forgetRemoved([]);
+    const base = report();
+    const kept: DuplicateReport = {
+      ...base,
+      groups: base.groups.map((g) => ({
+        ...g,
+        copies: g.copies.map((c) => ({ ...c, keep: c.targetId === "b" })),
+      })),
+    };
+    mocked.diskKeepDuplicate.mockResolvedValueOnce(kept);
+    await useDuplicates.getState().keep("b");
+    answer(report());
+    await refreshing;
+    const stays = useDuplicates
+      .getState()
+      .report?.groups.flatMap((g) => g.copies)
+      .find((c) => c.keep);
+    expect(stays?.targetId).toBe("b");
+  });
 });

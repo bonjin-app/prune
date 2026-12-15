@@ -25,6 +25,26 @@ pub struct DuplicatesFinished {
     pub status: DiskScanStatus,
 }
 
+/// The session for a duplicate search, rebuilt from its report when the cleanup sessions have
+/// moved on and dropped it, so a search the user still sees can still be previewed.
+pub(crate) fn duplicates_session(state: &AppState, scan_id: &str) -> Option<ScanSession> {
+    let report = state
+        .duplicates
+        .lock_recover()
+        .get(scan_id)?
+        .report
+        .clone()?;
+    let session = session_of(&report);
+    state.scans.lock_recover().insert(
+        scan_id.to_string(),
+        ScanEntry {
+            cancel: Arc::new(AtomicBool::new(false)),
+            session: Some(session.clone()),
+        },
+    );
+    Some(session)
+}
+
 /// The copies as a scan session, so `cleaner_preview` and `cleaner_execute` handle them.
 fn session_of(report: &DuplicateReport) -> ScanSession {
     let mut session = ScanSession {
@@ -86,10 +106,12 @@ pub fn disk_find_duplicates<R: Runtime>(
             let _ = progress_app.emit(events::DUPLICATES_PROGRESS, &p);
         };
         let home = engine.known_paths().home.clone();
+        let git = engine.platform().git();
         let report = duplicates::find(
             &id,
             &root,
             &home,
+            git.as_deref(),
             engine.policy(),
             min_bytes,
             &cancel,
@@ -166,9 +188,13 @@ pub fn disk_keep_duplicate(
         }
         report.clone()
     };
-    if let Some(entry) = state.scans.lock_recover().get_mut(&scan_id) {
-        entry.session = Some(session_of(&report));
-    }
+    state.scans.lock_recover().insert(
+        scan_id,
+        ScanEntry {
+            cancel: Arc::new(AtomicBool::new(false)),
+            session: Some(session_of(&report)),
+        },
+    );
     Ok(report)
 }
 
@@ -193,6 +219,7 @@ mod tests {
             "dup",
             &root,
             &root,
+            None,
             &policy,
             1024,
             &AtomicBool::new(false),

@@ -39,6 +39,8 @@ export const useDuplicates = create<DuplicatesState>((set, get) => {
   let request = 0;
   // Which "Keep this" is in flight; a later search or keep makes an earlier reply obsolete.
   let keepRequest = 0;
+  // Bumped by every keep: a report fetched before it no longer shows which copy stays.
+  let keeps = 0;
   // A completion can arrive before `find` has stored the id it belongs to.
   const early = new Map<string, DuplicatesFinished>();
 
@@ -87,6 +89,8 @@ export const useDuplicates = create<DuplicatesState>((set, get) => {
         const scanId = await backend.diskFindDuplicates(root);
         if (mine !== request) return;
         set({ scanId });
+        // Cancel was pressed before the search had an id to cancel.
+        if (get().cancelling) void get().cancel();
         const finished = early.get(scanId);
         early.delete(scanId);
         if (finished) await get().onCompleted(finished);
@@ -97,8 +101,10 @@ export const useDuplicates = create<DuplicatesState>((set, get) => {
 
     cancel: async () => {
       const { scanId, searching } = get();
-      if (!scanId || !searching) return;
+      if (!searching) return;
       set({ cancelling: true });
+      // No id yet: `find` sends the cancellation as soon as it has one.
+      if (!scanId) return;
       try {
         await backend.diskCancelDuplicates(scanId);
       } catch (e) {
@@ -125,6 +131,7 @@ export const useDuplicates = create<DuplicatesState>((set, get) => {
       const { scanId, keeping } = get();
       if (!scanId || keeping) return;
       const mine = ++keepRequest;
+      ++keeps;
       set({ keeping: targetId, error: null });
       const current = () => mine === keepRequest && get().scanId === scanId;
       try {
@@ -160,7 +167,8 @@ export const useDuplicates = create<DuplicatesState>((set, get) => {
       set((s) => ({ selected: new Set([...s.selected].filter((id) => !ids.includes(id))) }));
       if (!scanId) return;
       const mine = request;
-      await load(scanId, () => mine === request && get().scanId === scanId);
+      const seen = keeps;
+      await load(scanId, () => mine === request && seen === keeps && get().scanId === scanId);
     },
 
     clearError: () => set({ error: null }),

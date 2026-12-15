@@ -27,6 +27,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use chrono::{DateTime, Utc};
@@ -38,7 +39,9 @@ use super::{skip_when_root, DiskScanStatus};
 use crate::models::{
     Category, CleanupTarget, DuplicateOf, RiskLevel, ScanIssue, ScanResult, TargetGroup, TargetKind,
 };
+use crate::safety::git_tracked::{self, GitEvidence};
 use crate::safety::SafetyPolicy;
+use crate::sync::LockExt;
 
 /// Provider id for duplicate copies in the cleanup pipeline.
 pub const DUPLICATES_PROVIDER: &str = "duplicate_files";
@@ -204,7 +207,22 @@ struct Found {
     path: PathBuf,
     len: u64,
     allocated: u64,
+    /// Another name for the same file exists, so removing this name frees nothing.
+    linked: bool,
     modified: Option<DateTime<Utc>>,
+}
+
+/// Why a file has no hash: it could not be read (worth reporting), or the search stopped or
+/// the file changed under it (not).
+enum Unhashed {
+    Unreadable(String),
+    Quiet,
+}
+
+impl From<std::io::Error> for Unhashed {
+    fn from(e: std::io::Error) -> Self {
+        Unhashed::Unreadable(e.to_string())
+    }
 }
 
 /// Collects issues up to a bound, counting the rest.
@@ -225,11 +243,14 @@ impl Issues {
 /// Finds identical files of at least `min_bytes` under `root`. Blocking; honours `cancel`.
 ///
 /// `home` decides which copies belong to applications: those under the platform's application
-/// data folders or in hidden folders of the home directory.
+/// data folders or in hidden folders of the home directory. `git` is asked about copies inside
+/// a repository; without it, those copies are never offered.
+#[allow(clippy::too_many_arguments)]
 pub fn find(
     scan_id: &str,
     root: &Path,
     home: &Path,
+    git: Option<&Path>,
     policy: &SafetyPolicy,
     min_bytes: u64,
     cancel: &AtomicBool,
@@ -252,18 +273,36 @@ pub fn find(
     let bytes_read = AtomicU64::new(0);
     let mut groups: Vec<Vec<Found>> = Vec::new();
     if !cancelled {
+        let comparing = |bytes_read: u64| {
+            on_progress(DuplicateProgress {
+                scan_id: scan_id.to_string(),
+                stage: DuplicateStage::Comparing,
+                files: files_examined,
+                bytes_read,
+                current_path: None,
+            })
+        };
+        comparing(0);
+        let unreadable = Mutex::new(Vec::new());
         let candidates: Vec<Vec<Found>> = by_len.into_values().filter(|v| v.len() > 1).collect();
-        let sampled = split_by(candidates, |f| sample_hash(f, &bytes_read), cancel);
-        let compared = split_by(sampled, |f| content_hash(f, &bytes_read, cancel), cancel);
+        let sampled = split_by(
+            candidates,
+            |f| sample_hash(f, &bytes_read),
+            cancel,
+            &unreadable,
+        );
+        let compared = split_by(
+            sampled,
+            |f| content_hash(f, &bytes_read, cancel),
+            cancel,
+            &unreadable,
+        );
         cancelled = cancel.load(Ordering::Relaxed);
         groups = compared;
-        on_progress(DuplicateProgress {
-            scan_id: scan_id.to_string(),
-            stage: DuplicateStage::Comparing,
-            files: files_examined,
-            bytes_read: bytes_read.load(Ordering::Relaxed),
-            current_path: None,
-        });
+        for (path, reason) in unreadable.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            issues.push(&path, reason);
+        }
+        comparing(bytes_read.load(Ordering::Relaxed));
     }
 
     let app_roots: Vec<PathBuf> = crate::platform::app_data_roots(home)
@@ -275,7 +314,7 @@ pub fn find(
     } else {
         groups
             .into_par_iter()
-            .filter_map(|copies| build_group(copies, home, &app_roots, policy))
+            .filter_map(|copies| build_group(copies, home, &app_roots, git, policy))
             .collect()
     };
     built.sort_by(|a, b| {
@@ -367,18 +406,31 @@ fn list(
         if meta.len() < min_bytes {
             continue;
         }
+        // Copies are named by their path as text. A name that is not valid Unicode would be
+        // stored altered, and could then name a different file than the one compared.
+        if path.to_str().is_none() {
+            issues.push(
+                path,
+                "its name is not valid Unicode, so it was not compared",
+            );
+            continue;
+        }
         #[cfg(unix)]
-        {
+        let linked = {
             use std::os::unix::fs::MetadataExt;
             // A second name for a file already listed: removing it frees nothing.
             if meta.nlink() > 1 && !seen.insert((meta.dev(), meta.ino())) {
                 continue;
             }
-        }
+            meta.nlink() > 1
+        };
+        #[cfg(not(unix))]
+        let linked = false;
         by_len.entry(meta.len()).or_default().push(Found {
             path: path.to_path_buf(),
             len: meta.len(),
             allocated: crate::fs::file_bytes(&meta),
+            linked,
             modified: meta.modified().ok().map(DateTime::<Utc>::from),
         });
     }
@@ -386,11 +438,16 @@ fn list(
 }
 
 /// Splits each group by `key`, in parallel, keeping only sub-groups of two or more. A file
-/// whose key cannot be read (gone, unreadable) drops out.
-fn split_by<K, F>(groups: Vec<Vec<Found>>, key: F, cancel: &AtomicBool) -> Vec<Vec<Found>>
+/// whose key cannot be read drops out; if it could not be read, it is listed in `unreadable`.
+fn split_by<K, F>(
+    groups: Vec<Vec<Found>>,
+    key: F,
+    cancel: &AtomicBool,
+    unreadable: &Mutex<Vec<(PathBuf, String)>>,
+) -> Vec<Vec<Found>>
 where
     K: std::hash::Hash + Eq + Send,
-    F: Fn(&Found) -> Option<K> + Sync,
+    F: Fn(&Found) -> Result<K, Unhashed> + Sync,
 {
     groups
         .into_par_iter()
@@ -400,7 +457,14 @@ where
             }
             let keyed: Vec<(K, Found)> = group
                 .into_par_iter()
-                .filter_map(|f| key(&f).map(|k| (k, f)))
+                .filter_map(|f| match key(&f) {
+                    Ok(k) => Some((k, f)),
+                    Err(Unhashed::Unreadable(reason)) => {
+                        unreadable.lock_recover().push((f.path, reason));
+                        None
+                    }
+                    Err(Unhashed::Quiet) => None,
+                })
                 .collect();
             let mut by_key: HashMap<K, Vec<Found>> = HashMap::new();
             for (k, f) in keyed {
@@ -415,15 +479,15 @@ where
 }
 
 /// Pass 2: the first and last [`SAMPLE`] bytes. Same keys in every run, so it can be plain.
-fn sample_hash(file: &Found, bytes_read: &AtomicU64) -> Option<(u64, u64)> {
-    let mut f = std::fs::File::open(&file.path).ok()?;
+fn sample_hash(file: &Found, bytes_read: &AtomicU64) -> Result<(u64, u64), Unhashed> {
+    let mut f = std::fs::File::open(&file.path)?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let mut buffer = vec![0u8; SAMPLE as usize];
     let head = read_up_to(&mut f, &mut buffer)?;
     hasher.write(&buffer[..head]);
     let mut read = head as u64;
     if file.len > SAMPLE * 2 {
-        f.seek(SeekFrom::End(-(SAMPLE as i64))).ok()?;
+        f.seek(SeekFrom::End(-(SAMPLE as i64)))?;
         let tail = read_up_to(&mut f, &mut buffer)?;
         hasher.write(&buffer[..tail]);
         read += tail as u64;
@@ -433,7 +497,7 @@ fn sample_hash(file: &Found, bytes_read: &AtomicU64) -> Option<(u64, u64)> {
         read += rest as u64;
     }
     bytes_read.fetch_add(read, Ordering::Relaxed);
-    Some((file.len, hasher.finish()))
+    Ok((file.len, hasher.finish()))
 }
 
 /// Two independently keyed SipHash instances. `RandomState` keys are random per process, so a
@@ -441,22 +505,26 @@ fn sample_hash(file: &Found, bytes_read: &AtomicU64) -> Option<(u64, u64)> {
 static RUN_KEYS: std::sync::OnceLock<(RandomState, RandomState)> = std::sync::OnceLock::new();
 
 /// Pass 3: the whole file, 128 bits.
-fn content_hash(file: &Found, bytes_read: &AtomicU64, cancel: &AtomicBool) -> Option<(u64, u128)> {
+fn content_hash(
+    file: &Found,
+    bytes_read: &AtomicU64,
+    cancel: &AtomicBool,
+) -> Result<(u64, u128), Unhashed> {
     let keys = RUN_KEYS.get_or_init(|| (RandomState::new(), RandomState::new()));
     let mut a = keys.0.build_hasher();
     let mut b = keys.1.build_hasher();
-    let mut f = std::fs::File::open(&file.path).ok()?;
+    let mut f = std::fs::File::open(&file.path)?;
     let mut buffer = vec![0u8; CHUNK];
     let mut total: u64 = 0;
     loop {
         if cancel.load(Ordering::Relaxed) {
-            return None;
+            return Err(Unhashed::Quiet);
         }
         let n = match f.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return None,
+            Err(e) => return Err(e.into()),
         };
         a.write(&buffer[..n]);
         b.write(&buffer[..n]);
@@ -465,25 +533,25 @@ fn content_hash(file: &Found, bytes_read: &AtomicU64, cancel: &AtomicBool) -> Op
     }
     // A file that grew or shrank while it was read is not the file that was listed.
     if total != file.len {
-        return None;
+        return Err(Unhashed::Quiet);
     }
-    Some((
+    Ok((
         file.len,
         (u128::from(a.finish()) << 64) | u128::from(b.finish()),
     ))
 }
 
-fn read_up_to(f: &mut std::fs::File, buffer: &mut [u8]) -> Option<usize> {
+fn read_up_to(f: &mut std::fs::File, buffer: &mut [u8]) -> std::io::Result<usize> {
     let mut filled = 0;
     while filled < buffer.len() {
         match f.read(&mut buffer[filled..]) {
             Ok(0) => break,
             Ok(n) => filled += n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return None,
+            Err(e) => return Err(e),
         }
     }
-    Some(filled)
+    Ok(filled)
 }
 
 /// Why a copy at `path` must never be offered, if it must not.
@@ -531,11 +599,7 @@ pub(crate) fn stays_because(
         }
         previous = Some(name);
     }
-    if parent
-        .ancestors()
-        .take_while(|a| a.starts_with(home) && *a != home)
-        .any(|a| a.join("pyvenv.cfg").is_file())
-    {
+    if parent.ancestors().any(|a| a.join("pyvenv.cfg").is_file()) {
         return Some("part of a Python environment");
     }
     if policy.is_protected(path) {
@@ -544,12 +608,26 @@ pub(crate) fn stays_because(
     None
 }
 
+/// Why a copy inside a Git repository must stay: the repository tracks it, or Git could not
+/// say. Removing a tracked file shows up as a deletion in the repository.
+fn tracked_by_git(path: &Path, git: Option<&Path>) -> Option<String> {
+    git_tracked::repository_of(path.parent()?)?;
+    match git_tracked::inspect(git, path, &AtomicBool::new(false)) {
+        GitEvidence::NotInRepository | GitEvidence::Untracked => None,
+        GitEvidence::Tracked | GitEvidence::Repository => {
+            Some("tracked by Git; removing it would show as a deletion".into())
+        }
+        GitEvidence::Unknown(reason) => Some(format!("inside a Git repository ({reason})")),
+    }
+}
+
 /// Turns identical files into a group with one copy chosen to stay, or `None` when nothing in
 /// it can be offered.
 fn build_group(
     mut found: Vec<Found>,
     home: &Path,
     app_roots: &[PathBuf],
+    git: Option<&Path>,
     policy: &SafetyPolicy,
 ) -> Option<DuplicateGroup> {
     found.sort_by(|a, b| a.path.cmp(&b.path));
@@ -560,9 +638,15 @@ fn build_group(
             target_id: CleanupTarget::make_id(DUPLICATES_PROVIDER, &f.path),
             path: f.path.to_string_lossy().into_owned(),
             modified_at: f.modified,
-            reclaimable_bytes: crate::platform::private_bytes(&f.path).unwrap_or(f.allocated),
+            reclaimable_bytes: if f.linked {
+                0
+            } else {
+                crate::platform::private_bytes(&f.path).unwrap_or(f.allocated)
+            },
             keep: false,
-            stays_because: stays_because(&f.path, home, app_roots, policy).map(str::to_string),
+            stays_because: stays_because(&f.path, home, app_roots, policy)
+                .map(str::to_string)
+                .or_else(|| tracked_by_git(&f.path, git)),
         })
         .collect();
     if copies.iter().all(|c| c.stays_because.is_some()) {
@@ -643,12 +727,17 @@ impl DuplicateReport {
         true
     }
 
-    /// Drops copies that were removed, and groups left with nothing to offer.
+    /// Drops copies that were removed, and groups left with nothing to offer. A group whose
+    /// copy that stays was removed (by a preview made before **Keep this** moved it) is dropped
+    /// whole: every offer in it names a file that is gone, and a new search sorts it out.
     pub fn forget_removed(&mut self, target_ids: &[String]) {
+        self.groups.retain(|g| {
+            !g.copies
+                .iter()
+                .any(|c| c.keep && target_ids.contains(&c.target_id))
+        });
         for group in &mut self.groups {
-            group
-                .copies
-                .retain(|c| !(c.removable() && target_ids.contains(&c.target_id)));
+            group.copies.retain(|c| !target_ids.contains(&c.target_id));
             group.recompute();
         }
         self.groups
@@ -789,6 +878,7 @@ mod tests {
             "t",
             root,
             home,
+            None,
             &policy_for(root),
             1024,
             &AtomicBool::new(false),
@@ -908,6 +998,71 @@ mod tests {
         }
     }
 
+    /// A file a repository tracks stays, even when it is the newer copy; an untracked copy in
+    /// the same repository can go.
+    #[test]
+    fn a_file_git_tracks_is_never_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let bytes = content(17);
+        write(&root.join("Downloads/old.bin"), &bytes);
+        let repo = root.join("Projects/game");
+        write(&repo.join("assets/tracked.bin"), &bytes);
+        write(&repo.join("out/untracked.bin"), &bytes);
+        let git = crate::platform::current()
+            .git()
+            .expect("this test needs git installed");
+        for args in [&["init", "-q"][..], &["add", "assets/tracked.bin"][..]] {
+            let status = std::process::Command::new(&git)
+                .args(args)
+                .current_dir(&repo)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let report = find(
+            "t",
+            &root,
+            &root,
+            Some(&git),
+            &policy_for(&root),
+            1024,
+            &AtomicBool::new(false),
+            &|_| {},
+        );
+        let copies = &report.groups[0].copies;
+        let tracked = copies
+            .iter()
+            .find(|c| c.path.ends_with("tracked.bin") && !c.path.ends_with("untracked.bin"))
+            .unwrap();
+        assert!(!tracked.removable());
+        assert!(tracked.stays_because.as_deref().unwrap().contains("Git"));
+        let untracked = copies
+            .iter()
+            .find(|c| c.path.ends_with("untracked.bin"))
+            .unwrap();
+        assert!(untracked.stays_because.is_none());
+    }
+
+    /// Two names for one file and an independent copy: removing one name frees nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_whose_file_has_another_name_frees_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let bytes = content(19);
+        write(&root.join("a/original.bin"), &bytes);
+        write(&root.join("b/linked.bin"), &bytes);
+        fs::create_dir_all(root.join("c")).unwrap();
+        fs::hard_link(root.join("b/linked.bin"), root.join("c/also.bin")).unwrap();
+        // The original is older, so it stays; the only copy on offer is a name whose file the
+        // other name keeps, which frees nothing, so there is nothing to list.
+        let report = run(&root, &root);
+        assert!(report.groups.is_empty(), "{:?}", report.groups);
+    }
+
     /// The root arrives canonicalized; the home folder may not. Application data must still be
     /// recognised as such however each is spelled.
     #[cfg(unix)]
@@ -927,6 +1082,7 @@ mod tests {
             "t",
             &real,
             &link,
+            None,
             &policy_for(&real),
             1024,
             &AtomicBool::new(false),
@@ -1069,6 +1225,7 @@ mod tests {
             "t",
             &root,
             &root,
+            None,
             &policy_for(&root),
             1024,
             &AtomicBool::new(true),

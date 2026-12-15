@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ErrorToast } from "./ErrorToast";
 import { useApps } from "@/stores/apps";
 import { useDisk } from "@/stores/disk";
+import { useDuplicates } from "@/stores/duplicates";
 import { useScan } from "@/stores/scan";
 import { useStartup } from "@/stores/startup";
 import { useSystem } from "@/stores/system";
@@ -13,6 +14,7 @@ function clearAll() {
   act(() => {
     useScan.setState({ error: null });
     useDisk.setState({ error: null });
+    useDuplicates.setState({ error: null });
     useApps.setState({ error: null });
     useStartup.setState({ error: null });
     useSystem.setState({ error: null });
@@ -25,6 +27,12 @@ describe("ErrorToast", () => {
   it("shows nothing when nothing has failed", () => {
     render(<ErrorToast />);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows a failed duplicate search", () => {
+    render(<ErrorToast />);
+    act(() => useDuplicates.setState({ error: "path is not a directory" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("path is not a directory");
   });
 
   it("announces a failure rather than only drawing it", () => {

@@ -68,6 +68,9 @@ pub struct AppState {
     pub plans: Mutex<Recent<CleanupPlan>>,
     pub disks: Mutex<Recent<DiskEntry>>,
     pub duplicates: Mutex<Recent<DuplicatesEntry>>,
+    /// Held while a plan executes. Two plans running at once could each remove one of a pair
+    /// of identical files, each checking that the other was still there before either went.
+    pub executing: Arc<Mutex<()>>,
     pub apps: Mutex<AppsState>,
     pub startup: Mutex<Vec<StartupItem>>,
 }
@@ -94,6 +97,7 @@ impl AppState {
             plans: Mutex::new(Recent::new(RECENT_PLANS)),
             disks: Mutex::new(Recent::new(RECENT_DISKS)),
             duplicates: Mutex::new(Recent::new(RECENT_DUPLICATES)),
+            executing: Arc::new(Mutex::new(())),
             apps: Mutex::new(AppsState::default()),
             startup: Mutex::new(Vec::new()),
         }

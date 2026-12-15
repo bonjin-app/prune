@@ -412,6 +412,14 @@ pub fn duplicates(
             "\nstays* = part of an app, repository, dependencies or application data; never offered."
         )?;
     }
+    if report.truncated {
+        writeln!(
+            out,
+            "\nOnly the largest {} groups were kept; the totals below cover those. Search a smaller \
+             folder or raise --min-size to see the rest.",
+            report.groups.len()
+        )?;
+    }
     writeln!(
         out,
         "\n{} in {} groups could be freed. {} files looked at, {} read to compare, {:.1}s{}.",

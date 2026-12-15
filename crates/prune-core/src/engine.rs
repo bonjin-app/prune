@@ -200,10 +200,12 @@ impl PruneEngine {
         target: &CleanupTarget,
         git: &OnceLock<Option<PathBuf>>,
     ) -> Option<String> {
-        let guarded = self
-            .registry
-            .get(&target.provider_id)
-            .is_some_and(|provider| provider.guarded_by_git());
+        // A duplicate copy has no provider in the registry; a file Git tracks must stay too.
+        let guarded = target.duplicate_of.is_some()
+            || self
+                .registry
+                .get(&target.provider_id)
+                .is_some_and(|provider| provider.guarded_by_git());
         if !guarded {
             return None;
         }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import { useApps } from "@/stores/apps";
 import { useDisk } from "@/stores/disk";
+import { useDuplicates } from "@/stores/duplicates";
 import { useScan } from "@/stores/scan";
 import { useStartup } from "@/stores/startup";
 import { useSystem } from "@/stores/system";
@@ -24,12 +25,15 @@ export function ErrorToast() {
   const clearSystem = useSystem((s) => s.clearError);
   const diskError = useDisk((s) => s.error);
   const clearDisk = useDisk((s) => s.clearError);
+  const duplicatesError = useDuplicates((s) => s.error);
+  const clearDuplicates = useDuplicates((s) => s.clearError);
   const appsError = useApps((s) => s.error);
   const clearApps = useApps((s) => s.clearError);
   const startupError = useStartup((s) => s.error);
   const clearStartup = useStartup((s) => s.clearError);
 
-  const message = scanError ?? diskError ?? appsError ?? startupError ?? systemError;
+  const message =
+    scanError ?? diskError ?? duplicatesError ?? appsError ?? startupError ?? systemError;
   const [dismissed, setDismissed] = useState<string | null>(null);
   const showing = message !== null && message !== undefined && message !== dismissed;
 
@@ -37,6 +41,7 @@ export function ErrorToast() {
     if (message) setDismissed(message);
     clearScan();
     clearDisk();
+    clearDuplicates();
     clearApps();
     clearStartup();
     clearSystem();

@@ -557,10 +557,12 @@ fn duplicates(
         writeln!(out, "Looking for duplicates in {}…", root.display())?;
         out.flush()?;
     }
+    let git = engine.platform().git();
     let report = analyzer::duplicates::find(
         "cli",
         &root,
         &engine.known_paths().home,
+        git.as_deref(),
         engine.policy(),
         min_mb.max(1).saturating_mul(1_000_000),
         &AtomicBool::new(false),
