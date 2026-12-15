@@ -23,6 +23,9 @@ import type {
   DockerState,
   DiskProgress,
   DiskSummary,
+  DuplicateProgress,
+  DuplicateReport,
+  DuplicatesFinished,
   LargeFile,
   SavedAnalysis,
   OperationRecord,
@@ -47,6 +50,8 @@ export const EVENTS = {
   cleanupProgress: "prune://cleanup-progress",
   diskProgress: "prune://disk-progress",
   diskCompleted: "prune://disk-completed",
+  duplicatesProgress: "prune://duplicates-progress",
+  duplicatesCompleted: "prune://duplicates-completed",
   appsProgress: "prune://apps-progress",
   appsCompleted: "prune://apps-completed",
 } as const;
@@ -57,6 +62,8 @@ export interface EventMap {
   [EVENTS.cleanupProgress]: CleanupProgress;
   [EVENTS.diskProgress]: DiskProgress;
   [EVENTS.diskCompleted]: DiskSummary;
+  [EVENTS.duplicatesProgress]: DuplicateProgress;
+  [EVENTS.duplicatesCompleted]: DuplicatesFinished;
   [EVENTS.appsProgress]: AppsProgress;
   [EVENTS.appsCompleted]: ApplicationInfo[];
 }
@@ -82,6 +89,12 @@ export interface Backend {
   diskGetNode(scanId: string, path?: string): Promise<DiskNodeView>;
   diskLargeFiles(scanId: string, minBytes: number, limit?: number): Promise<LargeFile[]>;
   diskListSaved(): Promise<SavedAnalysis[]>;
+  /** Read-only search; its copies are removed with cleanerPreview/cleanerExecute. */
+  diskFindDuplicates(root?: string, minBytes?: number): Promise<string>;
+  diskCancelDuplicates(scanId: string): Promise<void>;
+  diskGetDuplicates(scanId: string): Promise<DuplicateReport>;
+  /** Makes this copy the one that stays in its group. */
+  diskKeepDuplicate(scanId: string, targetId: string): Promise<DuplicateReport>;
   dockerStatus(): Promise<DockerState>;
   dockerPrune(action: DockerAction): Promise<DockerPruneResult>;
   appsStartScan(): Promise<ApplicationInfo[]>;
@@ -125,6 +138,12 @@ const tauriBackend: Backend = {
   diskLargeFiles: (scanId, minBytes, limit) =>
     invoke<LargeFile[]>("disk_large_files", { scanId, minBytes, limit }),
   diskListSaved: () => invoke<SavedAnalysis[]>("disk_list_saved"),
+  diskFindDuplicates: (root, minBytes) =>
+    invoke<string>("disk_find_duplicates", { root, minBytes }),
+  diskCancelDuplicates: (scanId) => invoke<void>("disk_cancel_duplicates", { scanId }),
+  diskGetDuplicates: (scanId) => invoke<DuplicateReport>("disk_get_duplicates", { scanId }),
+  diskKeepDuplicate: (scanId, targetId) =>
+    invoke<DuplicateReport>("disk_keep_duplicate", { scanId, targetId }),
   dockerStatus: () => invoke<DockerState>("docker_status"),
   dockerPrune: (action) => invoke<DockerPruneResult>("docker_prune", { action }),
   appsStartScan: () => invoke<ApplicationInfo[]>("apps_start_scan"),

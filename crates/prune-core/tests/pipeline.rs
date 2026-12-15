@@ -436,3 +436,80 @@ fn a_successful_cleanup_reports_no_log_problem() {
     assert!(result.log_error.is_none());
     assert_eq!(log.list(10).unwrap().len(), 1);
 }
+
+/// Duplicates go through the same plan and execute as everything else, with one more check: the
+/// copy that stays must still be there, unchanged, when each copy is removed.
+#[test]
+fn duplicate_copies_are_removed_only_while_the_copy_that_stays_is_intact() {
+    use prune_core::analyzer::duplicates;
+    use prune_core::models::{ScanSession, ScanStatus};
+
+    let dir = build_sandbox();
+    let engine = engine_for(&dir);
+    let home = engine.known_paths().home.clone();
+    let bytes: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+    for name in [
+        "Documents/a/song.flac",
+        "Documents/b/song.flac",
+        "Documents/c/song.flac",
+    ] {
+        let path = home.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+    }
+    let report = duplicates::find(
+        "d1",
+        &home.join("Documents"),
+        &home,
+        engine.policy(),
+        1024,
+        &AtomicBool::new(false),
+        &|_| {},
+    );
+    assert_eq!(report.groups.len(), 1);
+    let mut session = ScanSession {
+        id: "d1".into(),
+        status: ScanStatus::Completed,
+        started_at: report.started_at,
+        finished_at: None,
+        results: vec![report.scan_result()],
+        total_bytes: 0,
+        total_files: 0,
+        protected_bytes: 0,
+    };
+    session.recompute_totals();
+    let all: Vec<String> = session.results[0]
+        .targets
+        .iter()
+        .map(|t| t.id.clone())
+        .collect();
+
+    // Asking for every copy still leaves one: the kept copy is refused at preview.
+    let plan = engine.plan(&session, &all, DeleteMode::Permanent);
+    assert_eq!(plan.targets.len(), 2);
+    assert_eq!(plan.blocked.len(), 1);
+
+    // The copy that stays is removed after the preview: nothing else may go.
+    let kept = report.groups[0]
+        .copies
+        .iter()
+        .find(|c| c.keep)
+        .unwrap()
+        .path
+        .clone();
+    std::fs::remove_file(&kept).unwrap();
+    let result = engine.execute(&plan, None, &|_| {}).unwrap();
+    assert_eq!(result.removed_targets, 0);
+    assert_eq!(result.failed.len(), 2);
+    for target in &plan.targets {
+        assert!(
+            Path::new(&target.path).exists(),
+            "{} was removed",
+            target.path
+        );
+    }
+    // And a fresh preview says why.
+    let again = engine.plan(&session, &all, DeleteMode::Permanent);
+    assert!(again.targets.is_empty());
+    assert!(again.blocked.iter().any(|b| b.reason.contains("gone")));
+}

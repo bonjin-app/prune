@@ -10,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 use chrono::Utc;
 use rayon::prelude::*;
 
+use crate::analyzer::duplicates;
 use crate::fs;
 use crate::models::{
     BlockedTarget, CleanupPlan, CleanupProgress, CleanupResult, CleanupStatus, CleanupTarget,
@@ -262,6 +263,18 @@ impl PruneEngine {
                 });
                 continue;
             }
+            if let Some(reason) = target
+                .duplicate_of
+                .as_ref()
+                .and_then(|of| duplicates::objection(&target.path_buf(), of))
+            {
+                blocked.push(BlockedTarget {
+                    target_id: id.clone(),
+                    path: target.path.clone(),
+                    reason,
+                });
+                continue;
+            }
             if let Some(reason) = objections.get(id.as_str()) {
                 blocked.push(BlockedTarget {
                     target_id: id.clone(),
@@ -325,7 +338,13 @@ impl PruneEngine {
             };
             // Asked again immediately before removal: a plan can be minutes old, and a build
             // folder committed since then is no longer a build folder.
-            let outcome = match self.git_objection(target, &git) {
+            // And for a duplicate, that the copy which stays is still there and still the same.
+            let objection = target
+                .duplicate_of
+                .as_ref()
+                .and_then(|of| duplicates::objection(&path, of))
+                .or_else(|| self.git_objection(target, &git));
+            let outcome = match objection {
                 Some(reason) => Err(crate::PruneError::Kept(reason)),
                 None => self
                     .policy

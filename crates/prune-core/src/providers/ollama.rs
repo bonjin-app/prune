@@ -213,6 +213,7 @@ fn target(
         modified_at: modified,
         permanent_only: false,
         group: None,
+        duplicate_of: None,
     }
 }
 

@@ -148,3 +148,10 @@ impl PlatformService for WindowsPlatform {
         }
     }
 }
+
+/// Where applications keep their own data in the home folder (`%APPDATA%`, `%LOCALAPPDATA%`
+/// and `LocalLow` all live under it). A file in here belongs to the application that put it
+/// there, however much it looks like a stray copy.
+pub(crate) fn app_data_roots(home: &std::path::Path) -> Vec<PathBuf> {
+    vec![home.join("AppData")]
+}

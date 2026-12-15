@@ -104,6 +104,7 @@ pub fn measure(
             modified_at: meta.modified().ok().map(DateTime::<Utc>::from),
             permanent_only,
             group: None,
+            duplicate_of: None,
         }),
         issues,
     }

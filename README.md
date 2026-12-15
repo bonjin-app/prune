@@ -71,18 +71,19 @@ safety as the primary feature.
 
 ## Features
 
-| Area            | Status | What it does                                                                                        |
-| --------------- | ------ | --------------------------------------------------------------------------------------------------- |
-| Dashboard       | ✅     | Storage, memory, CPU at a glance; reclaimable space by category; recent activity                    |
-| Cleaner         | ✅     | Application caches, logs, temporary files, Trash, old installers, browser caches                    |
-| Developer       | ✅     | Global tool caches, AI models and data, project artifact finder with per-item risk levels           |
-| Monitor         | ✅     | Live CPU per core, memory, swap, disks, top processes                                               |
-| Command palette | ✅     | `⌘K` / `Ctrl+K` to jump anywhere or start a scan                                                    |
-| Disk analyzer   | ✅     | Live capacity, clickable folder map, ranked/searchable folders, largest files, partial-scan details |
-| Uninstaller     | ✅     | Apps with their caches, preferences and containers, matched by bundle identifier                    |
-| Startup manager | ✅     | Login items and launch agents, enable / disable without deleting anything                           |
-| Docker          | ✅     | What Docker is holding, and two conservative prune commands. Volumes are never touched              |
-| CLI             | ✅     | `prune scan`, `clean`, `protect`, `disk`, `apps`, `startup`, `docker`, `processes`, `log`, `--json` |
+| Area            | Status | What it does                                                                                                      |
+| --------------- | ------ | ----------------------------------------------------------------------------------------------------------------- |
+| Dashboard       | ✅     | Storage, memory, CPU at a glance; reclaimable space by category; recent activity                                  |
+| Cleaner         | ✅     | Application caches, logs, temporary files, Trash, old installers, browser caches                                  |
+| Developer       | ✅     | Global tool caches, AI models and data, project artifact finder with per-item risk levels                         |
+| Monitor         | ✅     | Live CPU per core, memory, swap, disks, top processes                                                             |
+| Command palette | ✅     | `⌘K` / `Ctrl+K` to jump anywhere or start a scan                                                                  |
+| Disk analyzer   | ✅     | Live capacity, clickable folder map, ranked/searchable folders, largest files, partial-scan details               |
+| Duplicates      | ✅     | Identical files by content, one copy always kept; copies inside apps, repositories and caches stay                |
+| Uninstaller     | ✅     | Apps with their caches, preferences and containers, matched by bundle identifier                                  |
+| Startup manager | ✅     | Login items and launch agents, enable / disable without deleting anything                                         |
+| Docker          | ✅     | What Docker is holding, and two conservative prune commands. Volumes are never touched                            |
+| CLI             | ✅     | `prune scan`, `clean`, `protect`, `disk`, `duplicates`, `apps`, `startup`, `docker`, `processes`, `log`, `--json` |
 
 Every removable item carries a risk level:
 
@@ -308,6 +309,7 @@ prune protect add ~/Projects/site/dist   # never remove this, nor anything conta
 prune protect                    # list what is protected (shared with the app)
 prune protect remove ~/Projects/site/dist
 prune disk ~/Projects --large 500
+prune duplicates ~/Documents --min-size 10   # identical files (read-only)
 prune docker
 prune docker --prune-cache --yes
 prune processes --limit 20

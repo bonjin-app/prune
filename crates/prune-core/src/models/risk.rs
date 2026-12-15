@@ -42,6 +42,8 @@ pub enum Category {
     DeveloperFiles,
     OldInstallers,
     LargeFiles,
+    /// Identical copies of the same file.
+    DuplicateFiles,
     Applications,
     /// Downloaded models, agent scratch space and conversation history kept by AI tools.
     AiData,
@@ -59,6 +61,7 @@ impl Category {
             Category::DeveloperFiles => "Developer Files",
             Category::OldInstallers => "Old Installers",
             Category::LargeFiles => "Large Files",
+            Category::DuplicateFiles => "Duplicate Files",
             Category::Applications => "Applications",
             Category::AiData => "AI Models & Data",
         }

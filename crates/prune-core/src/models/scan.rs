@@ -57,6 +57,32 @@ pub struct CleanupTarget {
     /// What this belongs to, when the provider knows. Only the UI uses it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<TargetGroup>,
+    /// Set when this item is a copy of another file: it is removed only while both are still
+    /// as the scan found them. The engine checks it at preview and again before removal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_of: Option<DuplicateOf>,
+}
+
+/// The file a duplicate copy was found identical to, and what both looked like at the time.
+///
+/// Removing a copy is only safe while another one stays. Between the scan and the removal the
+/// copy that stays can be deleted, moved or edited, and this one can be edited into something
+/// unique. Length and modification time of both are compared again before anything goes; a
+/// change to either refuses the removal. Content is not re-read: an edit that keeps the length
+/// and restores the timestamp is beyond what this check sees.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateOf {
+    /// The copy that stays.
+    pub path: String,
+    /// Its length in bytes and modification time when compared.
+    pub len: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_at: Option<DateTime<Utc>>,
+    /// This copy's length and modification time when compared.
+    pub own_len: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_modified_at: Option<DateTime<Utc>>,
 }
 
 impl CleanupTarget {
@@ -222,6 +248,7 @@ mod reclaimable_tests {
             modified_at: None,
             permanent_only: false,
             group: None,
+            duplicate_of: None,
         }
     }
 

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { backend, errorMessage } from "@/lib/tauri";
 import { useApps } from "./apps";
 import { useDisk } from "./disk";
+import { useDuplicates } from "./duplicates";
 import type {
   Category,
   CleanupPlan,
@@ -283,7 +284,9 @@ export const useScan = create<ScanState>((set, get) => {
         !sourceScanId ||
         (sourceScanId.startsWith("app:")
           ? useApps.getState().selectedId === sourceScanId.slice(4)
-          : useDisk.getState().scanId === sourceScanId && !useDisk.getState().scanning);
+          : sourceScanId === useDuplicates.getState().scanId
+            ? !useDuplicates.getState().searching
+            : useDisk.getState().scanId === sourceScanId && !useDisk.getState().scanning);
       set({ previewing: true, plan: null, error: null });
       try {
         const plan = await backend.cleanerPreview(scanId, ids, deleteMode);
@@ -340,6 +343,9 @@ export const useScan = create<ScanState>((set, get) => {
         });
         if (plan.scanId === useDisk.getState().scanId) {
           void useDisk.getState().forgetRemoved([...removed]);
+        }
+        if (plan.scanId === useDuplicates.getState().scanId) {
+          void useDuplicates.getState().forgetRemoved([...removed]);
         }
         if (plan.scanId.startsWith("app:")) {
           void useApps.getState().forgetRemoved([...removed]);

@@ -238,6 +238,7 @@ mod tests {
             modified_at: None,
             permanent_only: false,
             group: None,
+            duplicate_of: None,
         }
     }
 

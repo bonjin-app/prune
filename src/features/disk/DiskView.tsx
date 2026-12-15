@@ -11,6 +11,7 @@ import { cn } from "@/lib/cn";
 import { abbreviatePath, formatBytes, formatRelative, plural } from "@/lib/format";
 import { backend, isTauri } from "@/lib/tauri";
 import { SIZE_FILTERS, useDisk, type DiskTab } from "@/stores/disk";
+import { useDuplicates } from "@/stores/duplicates";
 import { useScan } from "@/stores/scan";
 import { startSnapshotPolling, useSystem } from "@/stores/system";
 import { useSettings } from "@/stores/settings";
@@ -18,6 +19,7 @@ import { DeleteModeToggle } from "../cleaner/DeleteModeToggle";
 import { StorageOverview } from "./StorageOverview";
 import { FolderExplorer } from "./FolderExplorer";
 import { SavedAnalyses } from "./SavedAnalyses";
+import { Duplicates } from "./Duplicates";
 
 export function DiskView() {
   const scanning = useDisk((s) => s.scanning);
@@ -33,6 +35,12 @@ export function DiskView() {
   // The tab counts what the tab shows. The analyzer's own count is taken at a different
   // threshold from the size filter, so it said 11 above a list of 9.
   const largeFileCount = useDisk((s) => s.largeFiles.length);
+  // Only a finished search of the folder on screen has a count worth showing.
+  const duplicateGroups = useDuplicates((s) =>
+    s.report && !s.searching && s.report.root === summary?.root
+      ? s.report.groups.length
+      : undefined,
+  );
   const info = useSystem((s) => s.info);
   const permissions = useSystem((s) => s.permissions);
   const home = info?.homeDir;
@@ -65,7 +73,7 @@ export function DiskView() {
       <PageHeader
         title="Storage"
         description="See what takes up space. Explore folders, then review what can go."
-        actions={tab === "large" ? <DeleteModeToggle /> : undefined}
+        actions={tab === "large" || tab === "duplicates" ? <DeleteModeToggle /> : undefined}
       />
 
       <div className="px-7 pb-5">
@@ -187,6 +195,13 @@ export function DiskView() {
               label="Large Files"
               count={largeFileCount}
             />
+            <Tab
+              id="duplicates"
+              current={tab}
+              onSelect={setTab}
+              label="Duplicates"
+              count={duplicateGroups}
+            />
             <Tab id="types" current={tab} onSelect={setTab} label="File Types" />
             {/*
               The total is the answer; the counts are how it was arrived at; how long the walk
@@ -223,6 +238,7 @@ export function DiskView() {
           <div className="min-h-0 flex-1 px-7 pb-8">
             {tab === "tree" && <FolderExplorer />}
             {tab === "large" && <LargeFiles />}
+            {tab === "duplicates" && <Duplicates root={summary.root} />}
             {tab === "types" && <FileTypes />}
           </div>
         </>

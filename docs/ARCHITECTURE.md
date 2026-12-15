@@ -245,6 +245,65 @@ risk `Medium`, or `Protected` when the policy refuses the path) so `cleaner_prev
 `cleaner_execute` handle them with no special casing. After an execution the Tauri layer calls
 `DiskAnalysis::forget_removed` so folder sizes and the large-file list reflect reality.
 
+### Duplicate files
+
+`analyzer::duplicates::find` is a separate, explicit search, because it reads file contents and
+the folder walk does not. It narrows in three passes, each reading less of fewer files:
+
+1. **Length.** One walk; files of at least `min_bytes` (1 MB) that share an exact length with
+   another go on. On Unix, hard links to one inode count once.
+2. **Sample.** The first and last 64 KiB, hashed.
+3. **Content.** The whole file, hashed with two independently keyed SipHash instances (128
+   bits). The keys come from `RandomState`, so they are random per process and a file cannot be
+   prepared in advance to collide with another. A file whose length changed while it was read
+   drops out.
+
+Passes 2 and 3 run in parallel with rayon. What a copy frees is measured, not assumed:
+`platform::private_bytes` asks APFS for `ATTR_CMNEXT_PRIVATESIZE`, the bytes no other file
+shares. A clone made by Finder's Duplicate or `cp -c` reports 0, and a group whose copies are
+all clones is not listed.
+
+**Who may be offered.** `stays_because` marks the copies that are listed but never offered. Each
+of these can still be the copy that stays:
+
+- under the platform's application data roots (`~/Library`, `AppData`) or a hidden folder of
+  the home directory;
+- inside a `.git` directory or a macOS package (`.app`, `.framework`, `.xcarchive`, …);
+- in installed dependencies (`node_modules`, `site-packages`, `Pods`, …) or a Python
+  environment (a folder with `pyvenv.cfg`);
+- in build outputs (`build`, `target`, `intermediates`, …), Gradle caches, or Unity's
+  `Library` caches;
+- refused by the safety policy.
+
+Removing one file from any of these breaks the whole it belongs to, or leaves a build's
+bookkeeping wrong.
+
+In every group exactly one offered copy is marked to keep (the oldest, then the shallowest),
+unless some copy stays anyway. `DuplicateReport::keep` moves the mark.
+
+**Removal.** `scan_result` turns the groups into a synthetic session:
+
+- Offered copies are `Medium`, each carrying `CleanupTarget::duplicate_of` (the copy that
+  stays, with both files' length and modification time at the search).
+- Everything else is `Protected`, so `plan` refuses it even if its id is sent.
+
+The engine checks `duplicate_of` at `plan` and again in `execute`, immediately before each
+removal, and refuses with a reason when:
+
+- the copy that stays is gone, is no longer a file, or has a different length or modification
+  time;
+- this copy changed;
+- both paths are one file.
+
+So two previews made either side of a **Keep this** cannot together remove both copies: whichever
+runs second finds its copy that stays already gone. Content is not re-read at removal; an edit
+that keeps the length and restores the timestamp is beyond this check.
+
+**Cost.** The search held 65 MB and took 383 s on this machine's home folder. It walked 11.7
+million files with a 100 MB minimum and read 293 GB to compare. Nothing is cached.
+
+`prune duplicates` is read-only. Removal is in the desktop app only, as for every `Medium` item.
+
 ## 5c. Uninstaller
 
 `platform::applications` lists installed software: `.app` bundles under `/Applications`
@@ -677,7 +736,11 @@ forty processes — which includes the WebView redrawing live meters, not only t
   (see §5e), but cannot read them until the user grants Full Disk Access and restarts the app.
 - Windows: Recycle Bin size is not path-based and is not reported yet.
 - Sizes are logical bytes, not on-disk blocks (APFS clones and compression make "space freed"
-  slightly lower than shown).
+  slightly lower than shown). Duplicate copies are the exception: each shows what removing it frees,
+  measured per file.
+- Windows: hard links are not recognised by the duplicate search, so two names for one file are
+  listed as two copies. Removing one keeps the content (the other name still holds it) and frees
+  nothing.
 - The disk analyzer walks a single thread, at roughly `du`'s speed (10.5s against 8.1s on a
   190k-file tree, while also building a drill-down tree, a largest-files list and per-extension
   statistics). A 7.2M-file, 994k-folder tree takes ~590s and peaks at 142 MB. The tree itself is

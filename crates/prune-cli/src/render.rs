@@ -2,6 +2,7 @@
 
 use std::io::Write;
 
+use prune_core::analyzer::duplicates::DuplicateReport;
 use prune_core::analyzer::{DiskAnalysis, DiskSummary};
 use prune_core::apps::AppDetail;
 use prune_core::models::{
@@ -366,6 +367,68 @@ pub fn plan_table(out: &mut impl Write, plan: &CleanupPlan) -> std::io::Result<(
         human_bytes(plan.total_bytes),
         plan.file_count,
         plan.directory_count
+    )
+}
+
+pub fn duplicates(
+    out: &mut impl Write,
+    report: &DuplicateReport,
+    limit: usize,
+) -> std::io::Result<()> {
+    for group in report.groups.iter().take(limit) {
+        writeln!(
+            out,
+            "\n{} to free · {} copies of {}",
+            human_bytes(group.reclaimable_bytes),
+            group.copies.len(),
+            human_bytes(group.size_bytes)
+        )?;
+        for copy in &group.copies {
+            let mark = if copy.keep {
+                "stays    ".to_string()
+            } else if copy.stays_because.is_some() {
+                "stays*   ".to_string()
+            } else {
+                format!("{:>9}", human_bytes(copy.reclaimable_bytes))
+            };
+            writeln!(out, "  {mark} {}", copy.path)?;
+        }
+    }
+    if report.groups.len() > limit {
+        writeln!(
+            out,
+            "\n…and {} more groups (--limit to see them).",
+            report.groups.len() - limit
+        )?;
+    }
+    if report
+        .groups
+        .iter()
+        .take(limit)
+        .any(|g| g.copies.iter().any(|c| c.stays_because.is_some()))
+    {
+        writeln!(
+            out,
+            "\nstays* = part of an app, repository, dependencies or application data; never offered."
+        )?;
+    }
+    writeln!(
+        out,
+        "\n{} in {} groups could be freed. {} files looked at, {} read to compare, {:.1}s{}.",
+        human_bytes(report.reclaimable_bytes),
+        report.groups.len(),
+        report.files_examined,
+        human_bytes(report.bytes_read),
+        report.duration_ms as f64 / 1000.0,
+        if report.issues.is_empty() {
+            String::new()
+        } else {
+            format!(", {} could not be read", report.issues.len())
+        }
+    )?;
+    writeln!(
+        out,
+        "Nothing was removed. Remove copies in the Prune app, where you choose which one stays."
     )
 }
 

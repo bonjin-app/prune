@@ -1,6 +1,7 @@
 /** Puts the module-level stores back to their initial data before each test. */
 import { useApps } from "@/stores/apps";
 import { useDisk } from "@/stores/disk";
+import { useDuplicates } from "@/stores/duplicates";
 import { useScan } from "@/stores/scan";
 import { useStartup } from "@/stores/startup";
 import { useSystem } from "@/stores/system";
@@ -23,6 +24,16 @@ export function resetStores() {
     executing: false,
     cleanupProgress: null,
     result: null,
+    error: null,
+  });
+  useDuplicates.setState({
+    scanId: null,
+    searching: false,
+    cancelling: false,
+    progress: null,
+    report: null,
+    selected: new Set(),
+    keeping: null,
     error: null,
   });
   useDisk.setState({

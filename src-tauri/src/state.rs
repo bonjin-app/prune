@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 
+use prune_core::analyzer::duplicates::DuplicateReport;
 use prune_core::analyzer::DiskAnalysis;
 use prune_core::models::{CleanupPlan, ScanSession};
 use prune_core::ops::OperationLog;
@@ -19,6 +20,7 @@ use crate::recent::Recent;
 const RECENT_SCANS: usize = 4;
 const RECENT_DISKS: usize = 3;
 const RECENT_PLANS: usize = 16;
+const RECENT_DUPLICATES: usize = 2;
 
 /// Bookkeeping for a scan that is running or finished.
 pub struct ScanEntry {
@@ -31,6 +33,13 @@ pub struct DiskEntry {
     pub cancel: Arc<AtomicBool>,
     pub root: PathBuf,
     pub analysis: Option<DiskAnalysis>,
+}
+
+/// Bookkeeping for a duplicate search. Its copies are also a scan session under the same id,
+/// so preview and removal go through the cleanup pipeline.
+pub struct DuplicatesEntry {
+    pub cancel: Arc<AtomicBool>,
+    pub report: Option<DuplicateReport>,
 }
 
 /// Cached application list (Uninstaller).
@@ -58,6 +67,7 @@ pub struct AppState {
     pub scans: Mutex<Recent<ScanEntry>>,
     pub plans: Mutex<Recent<CleanupPlan>>,
     pub disks: Mutex<Recent<DiskEntry>>,
+    pub duplicates: Mutex<Recent<DuplicatesEntry>>,
     pub apps: Mutex<AppsState>,
     pub startup: Mutex<Vec<StartupItem>>,
 }
@@ -83,6 +93,7 @@ impl AppState {
             scans: Mutex::new(Recent::new(RECENT_SCANS)),
             plans: Mutex::new(Recent::new(RECENT_PLANS)),
             disks: Mutex::new(Recent::new(RECENT_DISKS)),
+            duplicates: Mutex::new(Recent::new(RECENT_DUPLICATES)),
             apps: Mutex::new(AppsState::default()),
             startup: Mutex::new(Vec::new()),
         }
