@@ -10,6 +10,7 @@ use crate::Result;
 mod accessories;
 mod apps;
 mod battery;
+pub(crate) mod clones;
 mod git;
 mod gpu;
 mod open_files;
@@ -197,4 +198,10 @@ impl PlatformService for MacosPlatform {
             app_bundle_roots: vec![PathBuf::from("/Applications"), home.join("Applications")],
         }
     }
+}
+
+/// Where applications keep their own data in the home folder. A file in here belongs to the
+/// application that put it there, however much it looks like a stray copy.
+pub(crate) fn app_data_roots(home: &std::path::Path) -> Vec<PathBuf> {
+    vec![home.join("Library")]
 }

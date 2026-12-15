@@ -7,6 +7,7 @@
 //! Read-only. Removal of large files goes through the normal cleanup pipeline: the analyzer
 //! exposes them as [`CleanupTarget`]s so `PruneEngine::plan` / `execute` apply unchanged.
 
+pub mod duplicates;
 pub mod history;
 
 use std::cmp::Reverse;
@@ -306,6 +307,7 @@ impl DiskAnalysis {
                 modified_at: f.modified_at,
                 permanent_only: false,
                 group: None,
+                duplicate_of: None,
             })
             .collect();
         let mut r = ScanResult {

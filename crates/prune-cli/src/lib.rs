@@ -85,6 +85,19 @@ pub enum Command {
         #[arg(long, default_value_t = 1000)]
         large: u64,
     },
+    /// Find identical copies of the same file in a directory. Read-only.
+    ///
+    /// Copies are removed from the desktop app, where you choose which one stays.
+    Duplicates {
+        /// Directory to search. Defaults to your home directory.
+        path: Option<String>,
+        /// Only compare files at least this big, in megabytes.
+        #[arg(long, default_value_t = 1)]
+        min_size: u64,
+        /// How many groups to list, largest saving first.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
     /// List installed applications, or one application's leftovers. Read-only.
     Apps {
         /// Show what this application leaves outside its own bundle.
@@ -178,6 +191,11 @@ pub fn run(
             out,
         ),
         Command::Disk { path, large } => disk(engine, path.as_deref(), *large, cli.json, out),
+        Command::Duplicates {
+            path,
+            min_size,
+            limit,
+        } => duplicates(engine, path.as_deref(), *min_size, *limit, cli.json, out),
         Command::Apps { detail } => apps(engine, detail.as_deref(), cli.json, out),
         Command::Docker {
             prune_cache,
@@ -515,6 +533,46 @@ fn disk(
         return Ok(EXIT_OK);
     }
     render::disk_report(out, &analysis, &summary, min_bytes)?;
+    Ok(EXIT_OK)
+}
+
+fn duplicates(
+    engine: &PruneEngine,
+    path: Option<&str>,
+    min_mb: u64,
+    limit: usize,
+    json: bool,
+    out: &mut impl Write,
+) -> std::io::Result<i32> {
+    let root = match path {
+        Some(p) => std::path::PathBuf::from(p),
+        None => engine.known_paths().home.clone(),
+    };
+    if !root.is_dir() {
+        writeln!(out, "error: {} is not a directory", root.display())?;
+        return Ok(EXIT_ERROR);
+    }
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
+    if !json {
+        writeln!(out, "Looking for duplicates in {}…", root.display())?;
+        out.flush()?;
+    }
+    let git = engine.platform().git();
+    let report = analyzer::duplicates::find(
+        "cli",
+        &root,
+        &engine.known_paths().home,
+        git.as_deref(),
+        engine.policy(),
+        min_mb.max(1).saturating_mul(1_000_000),
+        &AtomicBool::new(false),
+        &|_| {},
+    );
+    if json {
+        write_json(out, &report)?;
+        return Ok(EXIT_OK);
+    }
+    render::duplicates(out, &report, limit)?;
     Ok(EXIT_OK)
 }
 

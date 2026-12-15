@@ -18,6 +18,8 @@ pub mod events {
     pub const SCAN_COMPLETED: &str = "prune://scan-completed";
     pub const CLEANUP_PROGRESS: &str = "prune://cleanup-progress";
     pub const DISK_PROGRESS: &str = "prune://disk-progress";
+    pub const DUPLICATES_PROGRESS: &str = "prune://duplicates-progress";
+    pub const DUPLICATES_COMPLETED: &str = "prune://duplicates-completed";
     pub const DISK_COMPLETED: &str = "prune://disk-completed";
     pub const APPS_PROGRESS: &str = "prune://apps-progress";
     pub const APPS_COMPLETED: &str = "prune://apps-completed";
@@ -62,6 +64,10 @@ pub fn register_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
         commands::disk_get_node,
         commands::disk_large_files,
         commands::disk_list_saved,
+        commands::disk_find_duplicates,
+        commands::disk_cancel_duplicates,
+        commands::disk_get_duplicates,
+        commands::disk_keep_duplicate,
         commands::docker_status,
         commands::docker_prune,
         commands::apps_start_scan,

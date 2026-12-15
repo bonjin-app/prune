@@ -364,6 +364,41 @@ pub(crate) fn managed_stores(home: &Path) -> Vec<PathBuf> {
     vec![home.join(".ollama").join("models")]
 }
 
+/// Where applications keep their own data in the home folder: `~/Library` on macOS,
+/// `AppData` on Windows. Elsewhere such data lives in hidden folders, which callers that care
+/// already treat as an application's.
+pub(crate) fn app_data_roots(home: &Path) -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::app_data_roots(home)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::app_data_roots(home)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = home;
+        Vec::new()
+    }
+}
+
+/// The bytes only this file holds, which is what removing it frees, when the filesystem says.
+///
+/// On APFS a cloned copy shares its blocks with the original and holds nothing of its own.
+/// `None` means unknown, and callers fall back to the allocated size.
+pub(crate) fn private_bytes(path: &Path) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::clones::private_bytes(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// The platform service for the OS this binary was compiled for.
 pub fn current() -> Box<dyn PlatformService> {
     #[cfg(target_os = "macos")]

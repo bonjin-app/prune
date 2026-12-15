@@ -12,6 +12,7 @@ import type {
   DiskNode,
   DiskNodeView,
   DiskSummary,
+  DuplicateReport,
   LargeFile,
   OperationRecord,
   ProviderInfo,
@@ -509,6 +510,149 @@ function fakeResults(providerIds?: string[]): ScanResult[] {
 
 const sessions = new Map<string, ScanSession>();
 const diskScans = new Map<string, { root: string; cancelled: boolean }>();
+const duplicateReports = new Map<string, DuplicateReport>();
+
+/** Sample duplicates under `root`, shaped like the engine's report. */
+function mockDuplicates(scanId: string, root: string): DuplicateReport {
+  const day = 86400e3;
+  const ago = (days: number) => new Date(Date.now() - days * day).toISOString();
+  let n = 0;
+  const copy = (
+    path: string,
+    bytes: number,
+    days: number,
+    extra: { keep?: boolean; staysBecause?: string; reclaimableBytes?: number } = {},
+  ) => ({
+    targetId: `${scanId}-copy-${n++}`,
+    path: `${root}/${path}`,
+    modifiedAt: ago(days),
+    reclaimableBytes: extra.reclaimableBytes ?? bytes,
+    keep: extra.keep ?? false,
+    ...(extra.staysBecause ? { staysBecause: extra.staysBecause } : {}),
+  });
+  const group = (sizeBytes: number, copies: ReturnType<typeof copy>[]) => ({
+    key: copies[0]?.targetId ?? "",
+    sizeBytes,
+    copies,
+    reclaimableBytes: copies
+      .filter((c) => !c.keep && !c.staysBecause)
+      .reduce((a, c) => a + c.reclaimableBytes, 0),
+  });
+  const iso = 8_482_547_712;
+  const groups = [
+    group(iso, [
+      copy("Downloads/Win11_24H2_Korean_Arm64.iso", iso, 41, { keep: true }),
+      copy("VMs/installers/Win11_24H2_Korean_Arm64.iso", iso, 12),
+    ]),
+    group(2_100_000_000, [
+      copy("Movies/Family trip 2025.mov", 2_100_000_000, 400, { keep: true }),
+      copy("Desktop/Family trip 2025.mov", 2_100_000_000, 90),
+      copy("Documents/backup/Family trip 2025 copy.mov", 2_100_000_000, 30, {
+        reclaimableBytes: 0,
+      }),
+    ]),
+    group(1_380_000_000, [
+      copy("Projects/game/reference/UnityDataAssetPack.apk", 1_380_000_000, 49),
+      copy("Projects/old-game/artifacts/UnityDataAssetPack.apk", 1_380_000_000, 49, {
+        keep: true,
+      }),
+    ]),
+    group(416_000_000, [
+      copy("Downloads/proposal-final.zip", 416_000_000, 113),
+      copy("Documents/clients/proposal-final.zip", 416_000_000, 120, { keep: true }),
+    ]),
+    group(214_000_000, [
+      copy("Downloads/libtorch_cpu.dylib", 214_000_000, 20),
+      copy(
+        "Projects/ml/.venv/lib/python3.12/site-packages/torch/lib/libtorch_cpu.dylib",
+        214_000_000,
+        60,
+        {
+          staysBecause: "part of a Python environment",
+        },
+      ),
+    ]),
+  ];
+  return {
+    scanId,
+    root,
+    status: "completed",
+    startedAt: ago(0),
+    durationMs: 18_400,
+    minBytes: 1_000_000,
+    filesExamined: 612_000,
+    bytesRead: 31_400_000_000,
+    groups,
+    reclaimableBytes: groups.reduce((a, g) => a + g.reclaimableBytes, 0),
+    truncated: false,
+    issues: [],
+  };
+}
+
+/** The copies as a session, offered ones at medium and the rest protected, as the engine does. */
+function registerDuplicateSession(report: DuplicateReport) {
+  const targets: CleanupTarget[] = report.groups.flatMap((g) => {
+    const anchor = g.copies.find((c) => c.keep) ?? g.copies.find((c) => c.staysBecause);
+    return g.copies.map((c): CleanupTarget => {
+      const offered = !c.keep && !c.staysBecause;
+      return {
+        id: c.targetId,
+        providerId: "duplicate_files",
+        path: c.path,
+        kind: "file",
+        sizeBytes: c.reclaimableBytes,
+        fileCount: 1,
+        risk: offered ? "medium" : "protected",
+        label: c.path.split("/").at(-1) ?? c.path,
+        description: offered ? `Same content as ${anchor?.path}` : "The copy that stays",
+        modifiedAt: c.modifiedAt,
+        permanentOnly: false,
+        group: { key: g.key, label: anchor?.path.split("/").at(-1) ?? "" },
+        ...(offered && anchor
+          ? { duplicateOf: { path: anchor.path, len: g.sizeBytes, ownLen: g.sizeBytes } }
+          : {}),
+      };
+    });
+  });
+  sessions.set(report.scanId, {
+    id: report.scanId,
+    status: "completed",
+    startedAt: report.startedAt,
+    finishedAt: report.startedAt,
+    results: [
+      {
+        providerId: "duplicate_files",
+        providerName: "Duplicate Files",
+        category: "duplicate_files",
+        targets,
+        totalBytes: targets.reduce((a, t) => a + t.sizeBytes, 0),
+        totalFiles: targets.length,
+        durationMs: report.durationMs,
+        issues: [],
+      },
+    ],
+    totalBytes: 0,
+    totalFiles: 0,
+  });
+}
+
+/** Drops removed copies and spent groups, as `DuplicateReport::forget_removed` does. */
+function forgetMockDuplicates(scanId: string, removed: Set<string>) {
+  const report = duplicateReports.get(scanId);
+  if (!report) return;
+  report.groups = report.groups
+    .map((g) => {
+      const copies = g.copies.filter(
+        (c) => !(removed.has(c.targetId) && !c.keep && !c.staysBecause),
+      );
+      const reclaimableBytes = copies
+        .filter((c) => !c.keep && !c.staysBecause)
+        .reduce((a, c) => a + c.reclaimableBytes, 0);
+      return { ...g, copies, reclaimableBytes };
+    })
+    .filter((g) => g.copies.length > 1 && g.reclaimableBytes > 0);
+  report.reclaimableBytes = report.groups.reduce((a, g) => a + g.reclaimableBytes, 0);
+}
 
 /** Processes the mock refuses to stop, mirroring the engine's protection rules. */
 const MOCK_REASON = "part of the operating system; stopping it would take the machine down";
@@ -1255,6 +1399,7 @@ export const mockBackend: Backend = {
       session.totalBytes = session.results.reduce((a, r) => a + r.totalBytes, 0);
       session.totalFiles = session.results.reduce((a, r) => a + r.totalFiles, 0);
     }
+    forgetMockDuplicates(plan.scanId, new Set(going.map((t) => t.id)));
     const result: CleanupResult = {
       operationId: `op-${Date.now()}`,
       planId,
@@ -1433,6 +1578,60 @@ export const mockBackend: Backend = {
         ],
       },
     ];
+  },
+  async diskFindDuplicates(root) {
+    const id = `dup-${Date.now()}`;
+    const base = root && root.trim() ? root.trim() : HOME;
+    let files = 0;
+    const timer = setInterval(() => {
+      files += 96_000;
+      emit("prune://duplicates-progress", {
+        scanId: id,
+        stage: files > 400_000 ? "comparing" : "listing",
+        files,
+        bytesRead: files > 400_000 ? (files - 400_000) * 90_000 : 0,
+        currentPath: `${base}/Documents/file-${files}.bin`,
+      });
+    }, 150);
+    setTimeout(() => {
+      clearInterval(timer);
+      if (duplicateReports.get(id)?.status === "cancelled") return;
+      const report = mockDuplicates(id, base);
+      duplicateReports.set(id, report);
+      registerDuplicateSession(report);
+      emit("prune://duplicates-completed", { scanId: id, status: "completed" });
+    }, 1400);
+    return id;
+  },
+  async diskCancelDuplicates(scanId) {
+    const report = { ...mockDuplicates(scanId, HOME), status: "cancelled" as const, groups: [] };
+    report.reclaimableBytes = 0;
+    duplicateReports.set(scanId, report);
+    registerDuplicateSession(report);
+    emit("prune://duplicates-completed", { scanId, status: "cancelled" });
+  },
+  async diskGetDuplicates(scanId) {
+    const report = duplicateReports.get(scanId);
+    if (!report) throw { code: "scan_running", message: "search not finished" };
+    return structuredClone(report);
+  },
+  async diskKeepDuplicate(scanId, targetId) {
+    const report = duplicateReports.get(scanId);
+    if (!report) throw { code: "unknown_scan", message: scanId };
+    const group = report.groups.find((g) => g.copies.some((c) => c.targetId === targetId));
+    const chosen = group?.copies.find((c) => c.targetId === targetId);
+    if (!group || !chosen || chosen.keep || chosen.staysBecause)
+      throw {
+        code: "cannot_keep",
+        message: "that copy is not part of this search or stays already",
+      };
+    group.copies.forEach((c) => (c.keep = c.targetId === targetId));
+    group.reclaimableBytes = group.copies
+      .filter((c) => !c.keep && !c.staysBecause)
+      .reduce((a, c) => a + c.reclaimableBytes, 0);
+    report.reclaimableBytes = report.groups.reduce((a, g) => a + g.reclaimableBytes, 0);
+    registerDuplicateSession(report);
+    return structuredClone(report);
   },
   async diskLargeFiles(scanId, minBytes, limit = 200) {
     const d = diskScans.get(scanId);

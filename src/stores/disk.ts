@@ -9,7 +9,7 @@ export const SIZE_FILTERS: { label: string; bytes: number }[] = [
   { label: "> 10 GB", bytes: 10_000_000_000 },
 ];
 
-export type DiskTab = "tree" | "large" | "types";
+export type DiskTab = "tree" | "large" | "duplicates" | "types";
 
 interface DiskState {
   scanId: string | null;

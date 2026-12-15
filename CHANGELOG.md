@@ -8,6 +8,24 @@ All notable changes to Prune are documented here. The format follows
 
 ### Added
 
+- **Duplicate files, in Storage and `prune duplicates`.** Finds identical copies of the same
+  file by content, not by name, and lets you remove the extra copies.
+  - **One copy always stays.** Prune picks the oldest. You can choose another with
+    **Keep this**, and the copy that stays can never be selected.
+  - **Checked again before anything goes.** Each copy is removed only while the copy that stays
+    is still there and unchanged. If it was moved, edited or deleted after the search, the
+    removal is refused.
+  - **Some copies are never offered.** Copies inside an app or package, files a Git repository
+    tracks, installed dependencies, a build output, a Unity or Gradle cache, a Python
+    environment or an application's own data are listed but never offered. Taking one file out
+    of those breaks what it belongs to. Git is asked again before each removal.
+  - **What you get back is measured.** On APFS, a copy that shares its storage with another
+    (Finder's Duplicate, `cp -c`) frees nothing and shows 0 B.
+  - **Cost.** Files of 1 MB or more are compared, in three passes: length, then the first and
+    last 64 KiB, then the whole file with a 128-bit keyed hash. On this developer machine, every
+    file of 100 MB or more under the home folder (11.7 million files walked) took 6 min 23 s and
+    65 MB of memory. Read-only until you review and confirm.
+
 - **Accessory batteries in the Monitor, the menu bar and `prune status`.** Connected wireless
   mice, keyboards and headphones that report their charge are listed. For earbuds, the left
   bud, the right bud and the case each have their own figure.

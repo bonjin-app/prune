@@ -10,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 use chrono::Utc;
 use rayon::prelude::*;
 
+use crate::analyzer::duplicates;
 use crate::fs;
 use crate::models::{
     BlockedTarget, CleanupPlan, CleanupProgress, CleanupResult, CleanupStatus, CleanupTarget,
@@ -199,10 +200,12 @@ impl PruneEngine {
         target: &CleanupTarget,
         git: &OnceLock<Option<PathBuf>>,
     ) -> Option<String> {
-        let guarded = self
-            .registry
-            .get(&target.provider_id)
-            .is_some_and(|provider| provider.guarded_by_git());
+        // A duplicate copy has no provider in the registry; a file Git tracks must stay too.
+        let guarded = target.duplicate_of.is_some()
+            || self
+                .registry
+                .get(&target.provider_id)
+                .is_some_and(|provider| provider.guarded_by_git());
         if !guarded {
             return None;
         }
@@ -259,6 +262,18 @@ impl PruneEngine {
                     target_id: id.clone(),
                     path: target.path.clone(),
                     reason: "protected".into(),
+                });
+                continue;
+            }
+            if let Some(reason) = target
+                .duplicate_of
+                .as_ref()
+                .and_then(|of| duplicates::objection(&target.path_buf(), of))
+            {
+                blocked.push(BlockedTarget {
+                    target_id: id.clone(),
+                    path: target.path.clone(),
+                    reason,
                 });
                 continue;
             }
@@ -325,7 +340,13 @@ impl PruneEngine {
             };
             // Asked again immediately before removal: a plan can be minutes old, and a build
             // folder committed since then is no longer a build folder.
-            let outcome = match self.git_objection(target, &git) {
+            // And for a duplicate, that the copy which stays is still there and still the same.
+            let objection = target
+                .duplicate_of
+                .as_ref()
+                .and_then(|of| duplicates::objection(&path, of))
+                .or_else(|| self.git_objection(target, &git));
+            let outcome = match objection {
                 Some(reason) => Err(crate::PruneError::Kept(reason)),
                 None => self
                     .policy

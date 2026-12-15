@@ -16,6 +16,7 @@ export type Category =
   | "ai_data"
   | "old_installers"
   | "large_files"
+  | "duplicate_files"
   | "applications";
 
 export type DeleteMode = "trash" | "permanent";
@@ -43,6 +44,16 @@ export interface CleanupTarget {
   permanentOnly: boolean;
   /** What this belongs to, when the provider knows. */
   group?: TargetGroup;
+  /** For a duplicate copy: the copy that stays, checked again before removal. */
+  duplicateOf?: DuplicateOf;
+}
+
+export interface DuplicateOf {
+  path: string;
+  len: number;
+  modifiedAt?: string;
+  ownLen: number;
+  ownModifiedAt?: string;
 }
 
 export interface ScanIssue {
@@ -304,6 +315,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   ai_data: "AI Models & Data",
   old_installers: "Old Installers",
   large_files: "Large Files",
+  duplicate_files: "Duplicate Files",
   applications: "Applications",
 };
 
@@ -370,6 +382,55 @@ export interface ExtensionStat {
 }
 
 export type DiskScanStatus = "running" | "completed" | "cancelled";
+
+export interface DuplicateCopy {
+  targetId: string;
+  path: string;
+  modifiedAt?: string;
+  /** What removing this copy frees. Zero for a clone that shares all its blocks. */
+  reclaimableBytes: number;
+  /** The copy chosen to stay. */
+  keep: boolean;
+  /** Why this copy is never offered, when it is not. It stays, like the kept one. */
+  staysBecause?: string;
+}
+
+export interface DuplicateGroup {
+  key: string;
+  sizeBytes: number;
+  copies: DuplicateCopy[];
+  reclaimableBytes: number;
+}
+
+export type DuplicateStage = "listing" | "comparing";
+
+export interface DuplicateProgress {
+  scanId: string;
+  stage: DuplicateStage;
+  files: number;
+  bytesRead: number;
+  currentPath?: string;
+}
+
+export interface DuplicateReport {
+  scanId: string;
+  root: string;
+  status: DiskScanStatus;
+  startedAt: string;
+  durationMs: number;
+  minBytes: number;
+  filesExamined: number;
+  bytesRead: number;
+  groups: DuplicateGroup[];
+  reclaimableBytes: number;
+  truncated: boolean;
+  issues: ScanIssue[];
+}
+
+export interface DuplicatesFinished {
+  scanId: string;
+  status: DiskScanStatus;
+}
 
 export interface DiskProgress {
   scanId: string;

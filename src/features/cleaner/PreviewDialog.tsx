@@ -95,6 +95,12 @@ export function PreviewDialog() {
                 <div className="truncate font-mono text-[11px] text-fg-faint">
                   {abbreviatePath(t.path, home)}
                 </div>
+                {t.duplicateOf && (
+                  <div className="truncate text-[11px] text-fg-muted">
+                    Stays:{" "}
+                    <span className="font-mono">{abbreviatePath(t.duplicateOf.path, home)}</span>
+                  </div>
+                )}
               </div>
               <RiskBadge risk={t.risk} />
               <div className="w-[72px] text-right tnum">{formatBytes(t.sizeBytes)}</div>
