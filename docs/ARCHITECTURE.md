@@ -151,7 +151,8 @@ runs. A `SimpleProvider` marked `protect_in_use` asks `PlatformService::in_use` 
 candidates a running program of this user holds open — the item itself, or anything inside it —
 and reports those as Protected with the program's name, so they are visible with their size but
 never selectable. macOS answers with one `lsof -n -P -u <uid>` per scan, run while the sizes are
-measured; Windows checks only candidates that are files (it refuses to move an open file or a
+measured, leaving out Prune's own process (the folder it is measuring is open in it, and would
+otherwise mark every large item as in use by Prune); Windows checks only candidates that are files (it refuses to move an open file or a
 folder holding one by itself). A platform that cannot answer returns `InUse::Unknown`, and the
 scan carries that as an issue instead of quietly treating everything as unused.
 

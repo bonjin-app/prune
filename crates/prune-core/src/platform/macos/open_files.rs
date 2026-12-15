@@ -90,20 +90,32 @@ fn open_paths() -> Result<Vec<(PathBuf, Option<String>)>, String> {
     if output.is_empty() {
         return Err(format!("{LSOF} reported nothing (exit status {status})"));
     }
-    Ok(parse(&output))
+    Ok(parse(&output, std::process::id()))
 }
 
 /// Reads `lsof -F pcn` output: a `p` line starts a process, `c` names it, and each `n` line is
 /// one open file of that process.
-fn parse(output: &[u8]) -> Vec<(PathBuf, Option<String>)> {
+///
+/// Files process `own` has open are left out. Prune measures what it found while it asks, and
+/// a folder it is walking is open in Prune itself; counting that would mark every large cache
+/// as in use by Prune.
+fn parse(output: &[u8], own: u32) -> Vec<(PathBuf, Option<String>)> {
     let mut program: Option<String> = None;
+    let mut ours = false;
     let mut open = Vec::new();
     for line in output.split(|&b| b == b'\n') {
         let Some((&field, value)) = line.split_first() else {
             continue;
         };
         match field {
-            b'p' => program = None,
+            b'p' => {
+                program = None;
+                ours = std::str::from_utf8(value)
+                    .ok()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    == Some(own);
+            }
+            _ if ours => {}
             b'c' => program = Some(String::from_utf8_lossy(&unescape(value)).into_owned()),
             b'n' if value.first() == Some(&b'/') => {
                 open.push((bytes_to_path(unescape(value)), program.clone()));
@@ -150,7 +162,7 @@ mod tests {
     fn reads_programs_and_their_open_paths() {
         let output = b"p101\ncGoogle Chrome\nfcwd\nn/\nf12\nn/var/folders/T/com.google.Chrome.x/SingletonSocket\n\
 p202\nccodex\nf3\nn/private/var/folders/T/\\xed\\x95\\x9c dir/a.txt\nf4\nn*:5000\n";
-        let open = parse(output);
+        let open = parse(output, 999);
         assert_eq!(
             open,
             vec![
@@ -164,6 +176,16 @@ p202\nccodex\nf3\nn/private/var/folders/T/\\xed\\x95\\x9c dir/a.txt\nf4\nn*:5000
                     Some("codex".into())
                 ),
             ]
+        );
+    }
+
+    /// What Prune itself has open is its own measuring, not a program using the files.
+    #[test]
+    fn leaves_out_what_this_process_has_open() {
+        let output = b"p101\ncprune\nf9\nn/Users/me/.lmstudio/cache\np202\ncLM Studio\nf3\nn/x\n";
+        assert_eq!(
+            parse(output, 101),
+            vec![(PathBuf::from("/x"), Some("LM Studio".into()))]
         );
     }
 

@@ -26,6 +26,13 @@ All notable changes to Prune are documented here. The format follows
     file of 100 MB or more under the home folder (11.7 million files walked) took 6 min 23 s and
     65 MB of memory. Read-only until you review and confirm.
 
+- **LM Studio's prompt cache, under AI data.** The model state LM Studio saves so a long
+  conversation or document is not read again from the start
+  (`~/.lmstudio/.internal/prompt-cache`). It is rebuilt as you chat, so it is offered at
+  `Low`: the first reply after removing it is slower. While LM Studio has a file in it open,
+  it is shown and kept. On this developer machine it had grown to 214 GB in a week, more than
+  every downloaded model together.
+
 - **Accessory batteries in the Monitor, the menu bar and `prune status`.** Connected wireless
   mice, keyboards and headphones that report their charge are listed. For earbuds, the left
   bud, the right bud and the case each have their own figure.
@@ -35,6 +42,13 @@ All notable changes to Prune are documented here. The format follows
   - **What is not covered.** An accessory whose maker reports its charge only to its own
     software is not listed.
   - **Cost.** Read-only, and read at most once a minute.
+
+### Fixed
+
+- **macOS: a large folder was no longer marked as in use by Prune itself.** Prune measures what
+  it found while it asks the system which files running programs have open, and the folder it
+  was measuring counted as open in Prune. Large temporary folders could be kept back as "In
+  use by a running program (prune)". What Prune itself has open is now left out.
 
 ## [0.2.8] - 2026-11-16
 

@@ -2,7 +2,7 @@
 //! belongs to macOS is left alone.
 //!
 //! Every file here lives in a sandbox under a fresh temporary directory. The "running program"
-//! is this test process, holding a file open the way a browser holds its singleton socket.
+//! is a child process, holding a file open the way a browser holds its singleton socket.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -69,7 +69,52 @@ fn age(path: &Path) {
         .unwrap();
 }
 
-/// An old folder nothing is using, an old file this process holds open, and an old macOS
+/// Holds a file open the way a running program would, until dropped. On macOS that has to be
+/// another process: what Prune itself has open is its own measuring and is left out. Windows
+/// is asked about this process like any other.
+struct Holder {
+    #[cfg(unix)]
+    child: std::process::Child,
+    #[cfg(not(unix))]
+    _file: std::fs::File,
+}
+
+impl Holder {
+    fn open(path: &Path) -> Self {
+        #[cfg(unix)]
+        {
+            use std::io::BufRead;
+            let mut child = std::process::Command::new("/bin/sh")
+                .args(["-c", "exec 3<\"$1\"; echo ready; exec sleep 120", "sh"])
+                .arg(path)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(child.stdout.take().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            assert_eq!(line.trim(), "ready", "the holder opened the file");
+            Holder { child }
+        }
+        #[cfg(not(unix))]
+        Holder {
+            _file: std::fs::File::open(path).unwrap(),
+        }
+    }
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// An old folder nothing is using, an old file a running program holds open, and an old macOS
 /// service folder.
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -78,7 +123,7 @@ struct Fixture {
     held_file: PathBuf,
     apple: PathBuf,
     /// Keeps `held_file` open for as long as the fixture lives.
-    _handle: File,
+    _holder: Holder,
 }
 
 fn fixture() -> Fixture {
@@ -92,11 +137,14 @@ fn fixture() -> Fixture {
     age(&idle);
 
     let held_file = tmp.join("app.501.lock");
-    let handle = File::create(&held_file).unwrap();
-    std::io::Write::write_all(&mut &handle, &[b'x'; 64]).unwrap();
-    handle
-        .set_times(std::fs::FileTimes::new().set_modified(SystemTime::now() - TWO_DAYS))
-        .unwrap();
+    {
+        let handle = File::create(&held_file).unwrap();
+        std::io::Write::write_all(&mut &handle, &[b'x'; 64]).unwrap();
+        handle
+            .set_times(std::fs::FileTimes::new().set_modified(SystemTime::now() - TWO_DAYS))
+            .unwrap();
+    }
+    let holder = Holder::open(&held_file);
 
     let apple = tmp.join("com.apple.example");
     write(&apple.join("state.db"), 300);
@@ -108,7 +156,7 @@ fn fixture() -> Fixture {
         idle,
         held_file,
         apple,
-        _handle: handle,
+        _holder: holder,
     }
 }
 
@@ -153,7 +201,7 @@ fn a_folder_with_an_open_file_inside_is_protected() {
     let folder = f.platform.temp().join("com.example.app.Xy12");
     let inside = folder.join("session/SingletonLock");
     write(&inside, 32);
-    let _open = File::open(&inside).unwrap();
+    let _open = Holder::open(&inside);
     age(&folder);
 
     let session = scan(&engine(f.platform.clone()));
