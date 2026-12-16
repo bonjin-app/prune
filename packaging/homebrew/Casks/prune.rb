@@ -3,9 +3,9 @@
 cask "prune" do
   arch arm: "aarch64", intel: "x64"
 
-  version "0.2.8"
-  sha256 arm:   "059a8e08e26c47645dfa9c54c12225ad45e1e316330ec861ece7339573ec42ca",
-         intel: "0959d898b746da1169850a1879ee6dbd8924a67423b328f1fb2d4048e99df9c3"
+  version "0.2.9"
+  sha256 arm:   "e855d8c4ce6ff6d6f743c68f2d718a2a13815500c4e99ec0efd988d697ef5ccb",
+         intel: "e3665d3a3633b2b9d09fdb9a9c4641c7b4d9770fc39f19adc772a3a6ec9ed014"
 
   url "https://github.com/bonjin-app/prune/releases/download/v#{version}/Prune_#{version}_#{arch}.dmg"
   name "Prune"
