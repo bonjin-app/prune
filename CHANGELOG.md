@@ -6,6 +6,12 @@ All notable changes to Prune are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-16
+
+Storage now finds duplicate files and removes the extra copies, always keeping one. LM Studio's
+prompt cache is offered under AI data, and the Monitor shows the charge of connected wireless
+accessories.
+
 ### Added
 
 - **Duplicate files, in Storage and `prune duplicates`.** Finds identical copies of the same
@@ -584,7 +590,8 @@ rather than regressions anyone shipped.
 - IPC integration tests on Tauri's mock runtime covering the real command surface, including a full disk scan → preview → execute → operation log cycle.
 - A `prune` command line built on the same engine: `status`, `providers`, `scan`, `clean`, `disk`, `apps`, `startup` and `log`, each with `--json` for scripting and meaningful exit codes. `clean` is a dry run unless `--yes` is passed and never selects anything riskier than low on its own. The read-only example prototypes it replaces have been removed.
 
-[unreleased]: https://github.com/bonjin-app/prune/compare/v0.2.8...HEAD
+[unreleased]: https://github.com/bonjin-app/prune/compare/v0.2.9...HEAD
+[0.2.9]: https://github.com/bonjin-app/prune/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/bonjin-app/prune/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/bonjin-app/prune/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/bonjin-app/prune/compare/v0.2.5...v0.2.6
